@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <provider android:authorities="com.gcloud.ms0.documents" />
+        <provider android:authorities="com.gcloud.demo.drive" />
+        <provider android:authorities="com.gcloud.drive" />
+    </queries>
+    <application android:allowBackup="false" android:label="gCloud SAF-Prüfclient"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name=".ProbeActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".DriveSafProbeActivity" android:exported="true" />
+        <activity android:name=".DriveWriteProbeActivity" android:exported="true" />
+        <activity android:name=".DesktopDropProbeActivity" android:exported="true" />
+        <provider android:name=".DesktopDropProbeProvider"
+            android:authorities="com.gcloud.probe.desktop"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+        <activity android:name=".DownloadReaderActivity" android:label="gCloud Download-Prüfclient"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

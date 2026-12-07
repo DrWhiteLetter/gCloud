@@ -1,0 +1,22 @@
+.gradle/
+.idea/
+build/
+**/build/
+local.properties
+*.iml
+
+.kotlin/
+
+# Local plans and test artifacts
+/IMPLEMENTATION_PLAN.md
+/TASKS.md
+/artifacts/
+*.apk
+*.aab
+*.idsig
+*.jks
+*.keystore
+*.p12
+.env
+.env.*
+.DS_Store

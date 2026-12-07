@@ -1,0 +1,226 @@
+package com.gcloud
+
+import android.view.KeyEvent
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import com.gcloud.icloud.DriveItem
+import com.gcloud.icloud.driveNameError
+
+internal data class NameRequest(val item: DriveItem? = null)
+internal fun Modifier.driveEntryKeys(
+    onSelect: ((Boolean) -> Unit)?,
+    onSelectAll: (() -> Unit)?,
+    onRename: (() -> Unit)?,
+    onTrash: (() -> Unit)?,
+    onContext: (() -> Unit)?,
+): Modifier = onPreviewKeyEvent { event ->
+    val key = event.nativeKeyEvent
+    if (key.action != KeyEvent.ACTION_DOWN || key.repeatCount != 0) return@onPreviewKeyEvent false
+    val action = when {
+        key.keyCode == KeyEvent.KEYCODE_SPACE && (key.isCtrlPressed || key.isShiftPressed) ->
+            onSelect?.let { select -> { select(key.isShiftPressed) } }
+        key.keyCode == KeyEvent.KEYCODE_A && key.isCtrlPressed -> onSelectAll
+        key.keyCode == KeyEvent.KEYCODE_F2 -> onRename
+        key.keyCode == KeyEvent.KEYCODE_FORWARD_DEL -> onTrash
+        key.keyCode == KeyEvent.KEYCODE_MENU || key.keyCode == KeyEvent.KEYCODE_F10 && key.isShiftPressed -> onContext
+        else -> null
+    }
+    action?.invoke()
+    action != null
+}
+
+@Composable
+internal fun DriveActionMenu(
+    description: String,
+    enabled: Boolean,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Box(modifier) {
+        IconButton(onClick = { onExpandedChange(true) }, enabled = enabled) {
+            Icon(Icons.Default.MoreVert, description)
+        }
+        DropdownMenu(expanded = enabled && expanded, onDismissRequest = { onExpandedChange(false) }, content = content)
+    }
+}
+
+@Composable
+internal fun EntryMenuItems(
+    item: DriveItem,
+    state: DriveState,
+    model: DriveViewModel,
+    onRename: () -> Unit,
+    onTrash: () -> Unit,
+    closeMenu: () -> Unit,
+) {
+    if (item.isFolder) {
+        DropdownMenuItem(text = { Text("Öffnen") }, onClick = {
+            closeMenu()
+            model.clearSelection()
+            model.pick(item)
+        })
+    } else {
+        if (previewKind(item) != null) {
+            DropdownMenuItem(text = { Text("Vorschau") }, onClick = { closeMenu(); model.preview(item) })
+        }
+        DropdownMenuItem(
+            text = { Text("Herunterladen") },
+            enabled = state.transfer?.active != true,
+            onClick = { closeMenu(); model.startDownload(item) },
+        )
+    }
+    if (item.manageable && state.canManage) {
+        DropdownMenuItem(text = { Text("Umbenennen") }, onClick = { closeMenu(); onRename() })
+        DropdownMenuItem(
+            text = { Text("Verschieben") },
+            onClick = { closeMenu(); model.beginMove(listOf(item)) },
+        )
+        DropdownMenuItem(text = { Text("In den Papierkorb") }, onClick = { closeMenu(); onTrash() })
+        val selected = item.id in state.selection
+        DropdownMenuItem(
+            text = { Text(if (selected) "Auswahl für Eintrag aufheben" else "Auswählen") },
+            onClick = { closeMenu(); model.toggleSelection(item) },
+        )
+    }
+}
+
+@Composable
+internal fun NameDialog(request: NameRequest, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var name by remember(request) { mutableStateOf(request.item?.name.orEmpty()) }
+    val error = driveNameError(name)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(decorFitsSystemWindows = false),
+        title = { Text(if (request.item == null) "Neuer Ordner" else "Umbenennen") },
+        text = {
+            OutlinedTextField(
+                name, { name = it }, label = { Text("Name") }, singleLine = true,
+                isError = name.isNotEmpty() && error != null,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { if (error == null) onConfirm(name) }),
+                supportingText = { if (name.isNotEmpty() && error != null) Text(error) },
+            )
+        },
+        confirmButton = {
+            Button(onClick = { onConfirm(name) }, enabled = error == null) {
+                Text(if (request.item == null) "Erstellen" else "Speichern")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+    )
+}
+
+@Composable
+internal fun TrashDialog(items: List<DriveItem>, onDismiss: () -> Unit, confirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("In den Papierkorb?") },
+        text = {
+            Text(
+                if (items.size == 1) "„${items.first().name}“ in den Papierkorb verschieben?"
+                else "${items.size} ausgewählte Einträge in den Papierkorb verschieben?",
+            )
+        },
+        confirmButton = { Button(onClick = confirm) { Text("In den Papierkorb") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+    )
+}
+
+@Composable
+internal fun UploadPanel(state: UploadState, cancel: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("${state.phase} · ${state.name}", Modifier.weight(1f), maxLines = 2)
+            TextButton(onClick = cancel) { Text("Abbrechen") }
+        }
+        val total = state.progress.total?.takeIf { it > 0 }
+        if (total == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else LinearProgressIndicator(
+            progress = { (state.progress.bytes.toDouble() / total).toFloat().coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+internal fun PreviewDialog(state: PreviewState, close: () -> Unit, download: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(state.item.name, maxLines = 2) },
+        text = {
+            when (val file = state.file) {
+                is FilePreview.Text -> SelectionContainer {
+                    Text(file.content, Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()))
+                }
+                is FilePreview.Image -> Image(
+                    file.content.asImageBitmap(), state.item.name, Modifier.fillMaxWidth().heightIn(max = 400.dp),
+                )
+                null -> state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    ?: CircularProgressIndicator()
+            }
+        },
+        confirmButton = { TextButton(onClick = close) { Text("Schließen") } },
+        dismissButton = { TextButton(onClick = download) { Text("Herunterladen") } },
+    )
+}
+
+@Composable
+internal fun ChangeDialog(report: ChangeReport, close: () -> Unit, onImport: (() -> Unit)? = null) {
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(report.summary) },
+        text = {
+            if (report.failures.isNotEmpty()) Column(
+                Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                report.failures.forEach { Text(it) }
+            }
+        },
+        confirmButton = {
+            if (onImport == null) TextButton(onClick = close) { Text("Schließen") }
+            else TextButton(onClick = onImport) { Text("Datei auswählen") }
+        },
+        dismissButton = { if (onImport != null) TextButton(onClick = close) { Text("Schließen") } },
+    )
+}
