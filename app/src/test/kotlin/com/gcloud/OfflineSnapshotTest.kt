@@ -48,6 +48,21 @@ class OfflineSnapshotTest {
     }
 
     @Test
+    fun fullDownloadUsesParentMetadataWhenSingleItemLookupIsUnavailable() = runBlocking {
+        val fake = FakeDriveGateway()
+        val item = fake.listRoot().single { it.name == "known.txt" }
+        val drive = object : DriveGateway by fake {
+            override val supportsRevisionRanges = false
+            override suspend fun findItem(itemId: String): DriveItem? = error("Unexpected single-item lookup")
+        }
+        val destination = folder.newFile()
+
+        writeOfflineSnapshot(drive, item, destination, ROOT_ID)
+
+        assertArrayEquals("Hello gCloud\n".encodeToByteArray(), destination.readBytes())
+    }
+
+    @Test
     fun fullDownloadStopsBeforeWritingBeyondAnnouncedSize() = runBlocking {
         val fake = FakeDriveGateway()
         val item = fake.listRoot().single { it.name == "known.txt" }.copy(size = 1)

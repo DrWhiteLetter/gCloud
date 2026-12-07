@@ -42,6 +42,16 @@ interface DriveGateway {
     suspend fun trash(parentId: String, item: DriveItem)
 }
 
+// Prefer the folder listing for known locations. The iCloud single-item response is less consistent.
+suspend fun DriveGateway.findItemInParent(itemId: String, parentId: String?): DriveItem? {
+    val child = try {
+        parentId?.let { listFolder(it).firstOrNull { child -> child.id == itemId } }
+    } catch (_: ProtocolFailure) {
+        null
+    }
+    return child ?: findItem(itemId)
+}
+
 const val ROOT_ID = "FOLDER::com.apple.CloudDocs::root"
 
 data class ByteRange(val start: Long, val endInclusive: Long) {

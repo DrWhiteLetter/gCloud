@@ -160,7 +160,11 @@ private fun GCloudNavigation(
             if (state.page == AccountPage.Drive) DriveScreen(state, model, sendFile, onPrivacy) { showOffline = true }
         }
     }
-    if (showOffline) OfflineDialog(sendFile) { showOffline = false }
+    if (showOffline) {
+        OfflineDialog(sendFile, parentHint = { id ->
+            state.path.last().id.takeIf { state.items.any { it.id == id } }
+        }) { showOffline = false }
+    }
 }
 
 @Composable

@@ -23,7 +23,7 @@ import com.gcloud.GCloudApplication
 import com.gcloud.R
 import com.gcloud.icloud.ByteRange
 import com.gcloud.icloud.DriveItem
-import com.gcloud.icloud.ProtocolFailure
+import com.gcloud.icloud.findItemInParent
 import com.gcloud.icloud.ROOT_ID
 import com.gcloud.icloud.ReauthenticationRequired
 import com.gcloud.icloud.WebAccessRequired
@@ -281,15 +281,8 @@ class DriveDocumentsProvider : DocumentsProvider() {
         writes.lookup(root, id)?.takeUnless { it.state == WriteState.Done }?.let { return it.asItem() }
         val document = indexed(root, id)
         if (document.remote == ROOT_ID) return DriveItem(ROOT_ID, rootTitle, 0, true)
-        // The last known parent handles standard iCloud items without relying on the less
-        // consistent item-details endpoint. The exact remote ID still determines the identity.
-        val child = try {
-            document.parent?.let { parent -> drive.listFolder(parent).firstOrNull { it.id == document.remote } }
-        } catch (_: ProtocolFailure) {
-            null
-        }
-        if (child != null) return child
-        return drive.findItem(document.remote) ?: throw FileNotFoundException("Das Dokument ist nicht mehr verfügbar.")
+        return drive.findItemInParent(document.remote, document.parent)
+            ?: throw FileNotFoundException("Das Dokument ist nicht mehr verfügbar.")
     }
 
     private fun indexed(root: String, id: String): IndexedDocument {

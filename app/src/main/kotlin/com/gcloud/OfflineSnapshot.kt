@@ -3,6 +3,8 @@ package com.gcloud
 import com.gcloud.icloud.ByteRange
 import com.gcloud.icloud.DriveGateway
 import com.gcloud.icloud.DriveItem
+import com.gcloud.icloud.ProtocolFailure
+import com.gcloud.icloud.findItemInParent
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -21,7 +23,12 @@ internal fun offlineFits(size: Long, used: Long, free: Long): Boolean =
 internal class OfflineRevisionChanged(val latest: DriveItem?) : IOException()
 
 /** The caller publishes this private staging file only after the revision and size checks. */
-internal suspend fun writeOfflineSnapshot(drive: DriveGateway, item: DriveItem, stage: File) {
+internal suspend fun writeOfflineSnapshot(
+    drive: DriveGateway,
+    item: DriveItem,
+    stage: File,
+    parentId: String? = null,
+) {
     require(item.canPinOffline())
     val job = currentCoroutineContext()
     FileOutputStream(stage).use { backing ->
@@ -30,7 +37,7 @@ internal suspend fun writeOfflineSnapshot(drive: DriveGateway, item: DriveItem, 
             override fun write(value: Int) = write(byteArrayOf(value.toByte()), 0, 1)
             override fun write(buffer: ByteArray, offset: Int, length: Int) {
                 job.ensureActive()
-                if (length > item.size - bytes) throw IOException("Die Datei ist größer als angekündigt.")
+                if (length > item.size - bytes) throw ProtocolFailure("Die Datei ist größer als von iCloud angekündigt.")
                 backing.write(buffer, offset, length)
                 bytes += length
             }
@@ -41,10 +48,10 @@ internal suspend fun writeOfflineSnapshot(drive: DriveGateway, item: DriveItem, 
             // The iCloud release uses a complete transfer, without unverified resume or range semantics.
             drive.download(item.id, output)
         }
-        if (bytes != item.size) throw IOException("Die lokale Kopie ist unvollständig.")
+        if (bytes != item.size) throw ProtocolFailure("Der iCloud-Download ist unvollständig.")
         backing.fd.sync()
     }
-    val latest = drive.findItem(item.id)
+    val latest = drive.findItemInParent(item.id, parentId)
     if (latest == null || latest.revision != item.revision || latest.size != item.size || latest.isFolder) {
         throw OfflineRevisionChanged(latest)
     }

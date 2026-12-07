@@ -27,7 +27,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun OfflineDialog(sendFile: (LocalDownload, Boolean) -> String?, close: () -> Unit) {
+internal fun OfflineDialog(
+    sendFile: (LocalDownload, Boolean) -> String?,
+    parentHint: (String) -> String?,
+    close: () -> Unit,
+) {
     val context = LocalContext.current
     val offline = (context.applicationContext as GCloudApplication).offline
     val scope = rememberCoroutineScope()
@@ -76,15 +80,18 @@ internal fun OfflineDialog(sendFile: (LocalDownload, Boolean) -> String?, close:
                                 }
                             }) { Text("Offline-Kopie öffnen") }
                         }
-                        if (entry.status == OfflineStatus.Changed) {
-                            TextButton(onClick = {
-                                action { withContext(Dispatchers.IO) { offline.retry(entry.itemId, entry.targetRevision) } }
-                            }) { Text("Neue Version speichern") }
+                        val retryLabel = when (entry.status) {
+                            OfflineStatus.Changed -> "Neue Version speichern"
+                            OfflineStatus.Failed, OfflineStatus.Missing -> "Erneut versuchen"
+                            else -> null
                         }
-                        if (entry.status == OfflineStatus.Failed || entry.status == OfflineStatus.Missing) {
+                        if (retryLabel != null) {
+                            val parent = parentHint(entry.itemId)
                             TextButton(onClick = {
-                                action { withContext(Dispatchers.IO) { offline.retry(entry.itemId, entry.targetRevision) } }
-                            }) { Text("Erneut versuchen") }
+                                action { withContext(Dispatchers.IO) {
+                                    offline.retry(entry.itemId, entry.targetRevision, parent)
+                                } }
+                            }) { Text(retryLabel) }
                         }
                         TextButton(onClick = { removing = entry }) { Text("Offline-Eintrag entfernen") }
                     }

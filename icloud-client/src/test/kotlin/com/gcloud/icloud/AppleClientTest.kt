@@ -381,6 +381,31 @@ class AppleClientTest {
         }
     }
 
+    @Test
+    fun `lookup with parent uses complete folder metadata before falling back to exact ID`(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val client = server.signedInClient()
+            val id = "FILE::com.apple.CloudDocs::fixed"
+            val parent = "FOLDER::com.apple.CloudDocs::photos"
+            val item = """{"drivewsid":"$id","type":"FILE","name":"Bild","extension":"jpg","etag":"rev2","size":1928264}"""
+
+            server.enqueue(folderReply(item))
+            val fromFolder = client.findItemInParent(id, parent)
+            assertEquals(1928264L, fromFolder?.size)
+            assertEquals("rev2", fromFolder?.revision)
+            val listing = server.takeRequest()
+            assertEquals("/drive/retrieveItemDetailsInFolders", listing.requestUrl?.encodedPath)
+            assertTrue(listing.body.readUtf8().contains(parent))
+            assertNull(server.takeRequest(200, TimeUnit.MILLISECONDS))
+
+            server.enqueue(folderReply(item.replace("::fixed", "::other")))
+            server.enqueue(MockResponse().setBody("[$item]"))
+            assertEquals(id, client.findItemInParent(id, parent)?.id)
+            assertEquals("/drive/retrieveItemDetailsInFolders", server.takeRequest().requestUrl?.encodedPath)
+            assertEquals("/drive/retrieveItemDetails", server.takeRequest().requestUrl?.encodedPath)
+        }
+    }
+
     private fun folderReply(items: String = "") = MockResponse().setBody("""[{"status":"OK","items":[$items]}]""")
 
     private suspend fun MockWebServer.signedInClient(): AppleClient {

@@ -543,7 +543,7 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
         if (current.page != AccountPage.Drive || current.accountBusy || pinJob?.isCompleted == false) return
         pinJob = viewModelScope.launch {
             val report = try {
-                withContext(Dispatchers.IO) { app.offline.pin(item) }
+                withContext(Dispatchers.IO) { app.offline.pin(item, current.path.last().id) }
                 ChangeReport("Die Datei findest du im Browser-Menü unter „Offline-Dateien“.")
             } catch (failure: IOException) {
                 ChangeReport(failure.message ?: "Offline-Datei konnte nicht vorgemerkt werden.")
