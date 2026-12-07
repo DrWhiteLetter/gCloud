@@ -21,7 +21,6 @@ import com.gcloud.icloud.ProtocolFailure
 import com.gcloud.icloud.ReauthenticationRequired
 import com.gcloud.icloud.ServiceUnavailable
 import com.gcloud.icloud.WebAccessRequired
-import com.gcloud.icloud.findItemInParent
 import com.gcloud.saf.digestKey
 import java.io.File
 import java.io.FileNotFoundException
@@ -50,7 +49,7 @@ internal data class OfflineCopy(val key: String, val name: String, val revision:
 internal data class OfflineEntry(
     val itemId: String,
     val name: String,
-    val parentId: String? = null,
+    val location: OfflineLocation = OfflineLocation(null),
     val copy: OfflineCopy? = null,
     val status: OfflineStatus = OfflineStatus.Queued,
     val targetRevision: String? = null,
@@ -88,15 +87,18 @@ internal class OfflineFiles(private val app: GCloudApplication) {
     }
 
     @Synchronized
-    fun pin(item: DriveItem, parentId: String) {
+    fun pin(item: DriveItem, location: OfflineLocation) {
         if (!item.canPinOffline()) throw IOException("Für diese Datei fehlt eine bestätigbare Version.")
         if (item.size > OFFLINE_BUDGET) throw IOException("Diese Datei ist größer als das Offline-Limit von 1 GiB.")
         val account = requireAccount()
         val entries = readEntries(account)
         val current = entries.firstOrNull { it.itemId == item.id }
-        if (current?.copy?.let { it.revision == item.revision && it.size == item.size && validFile(it) != null } == true) return
+        if (current?.copy?.let { it.revision == item.revision && it.size == item.size && validFile(it) != null } == true) {
+            if (current.location != location) replace(account, entries, current.copy(location = location))
+            return
+        }
         if (current == null && entries.size >= MAX_ENTRIES) throw IOException("Das Limit von 128 Offline-Dateien ist erreicht.")
-        val entry = (current ?: OfflineEntry(item.id, item.name)).copy(parentId = parentId)
+        val entry = (current ?: OfflineEntry(item.id, item.name)).copy(location = location)
         enqueue(account, entries, entry, item.revision)
     }
 
@@ -114,14 +116,14 @@ internal class OfflineFiles(private val app: GCloudApplication) {
     }
 
     @Synchronized
-    fun retry(itemId: String, revision: String?, parentHint: String?) {
+    fun retry(itemId: String, revision: String?, locationHint: OfflineLocation?) {
         val account = requireAccount()
         val entries = readEntries(account)
         val entry = entries.firstOrNull { it.itemId == itemId && it.request == null } ?: return
         if (revision != null && revision != entry.targetRevision) {
             throw IOException("Die angebotene iCloud-Version wurde geändert. Prüfe den Eintrag erneut.")
         }
-        enqueue(account, entries, entry.copy(parentId = parentHint ?: entry.parentId), revision)
+        enqueue(account, entries, entry.copy(location = locationHint ?: entry.location), revision)
     }
 
     @Synchronized
@@ -184,7 +186,7 @@ internal class OfflineFiles(private val app: GCloudApplication) {
                 if (app.saf.index.account(root) != account || request(account, id) == null) return@read
                 val drive = app.backend.drive
                 step = "iCloud-Dateiversion prüfen"
-                val latest = drive.findItemInParent(entry.itemId, entry.parentId)
+                val latest = drive.resolveOfflineItem(entry.itemId, entry.location)
                 when {
                     latest == null -> finish(account, id, OfflineStatus.Missing)
                     !latest.canPinOffline() -> finish(account, id, OfflineStatus.Failed, detail = "iCloud meldet keine bestätigbare Dateiversion.")
@@ -198,13 +200,13 @@ internal class OfflineFiles(private val app: GCloudApplication) {
                         val stage = createStage(latest.size)
                         try {
                             step = "iCloud-Datei herunterladen und prüfen"
-                            writeOfflineSnapshot(drive, latest, stage, entry.parentId)
+                            writeOfflineSnapshot(drive, latest, stage, entry.location)
                             step = "Offline-Kopie speichern"
                             commit(account, id, latest, stage)
                         } catch (failure: OfflineRevisionChanged) {
                             revisionChanged(account, id, failure.latest)
                         } catch (_: DriveConflict) {
-                            revisionChanged(account, id, drive.findItemInParent(entry.itemId, entry.parentId))
+                            revisionChanged(account, id, drive.resolveOfflineItem(entry.itemId, entry.location))
                         } finally {
                             stage.delete()
                         }
@@ -279,7 +281,7 @@ internal class OfflineFiles(private val app: GCloudApplication) {
     private fun enqueue(account: String, entries: List<OfflineEntry>, entry: OfflineEntry, revision: String?) {
         if (entry.request != null && entry.targetRevision == revision) {
             val existing = entries.firstOrNull { it.itemId == entry.itemId }
-            if (existing?.parentId == entry.parentId) {
+            if (existing?.location == entry.location) {
                 schedule(account, entry.request)
                 return
             }
@@ -396,7 +398,7 @@ private class OfflineSpaceException : IOException("Das Offline-Limit von 1 GiB o
 
 private fun OfflineEntry.toJson(): JSONObject = JSONObject()
     .put("item", itemId).put("name", name).put("status", status.name)
-    .put("parent", parentId)
+    .put("parent", location.parentId).put("path", location.path)
     .put("revision", targetRevision).put("request", request).put("detail", detail)
     .put("copy", copy?.let {
         JSONObject().put("key", it.key).put("name", it.name).put("revision", it.revision).put("size", it.size)
@@ -405,7 +407,10 @@ private fun OfflineEntry.toJson(): JSONObject = JSONObject()
 private fun JSONObject.toEntry() = OfflineEntry(
     itemId = getString("item"),
     name = getString("name"),
-    parentId = optString("parent").takeIf(String::isNotEmpty),
+    location = OfflineLocation(
+        optString("parent").takeIf(String::isNotEmpty),
+        optString("path").takeIf(String::isNotEmpty),
+    ),
     status = OfflineStatus.valueOf(getString("status")),
     targetRevision = optString("revision").takeIf(String::isNotEmpty),
     request = optString("request").takeIf(String::isNotEmpty),

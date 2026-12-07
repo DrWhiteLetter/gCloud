@@ -211,13 +211,28 @@ class AppleClient internal constructor(
         val reply = driveRequest(service.drive, "/retrieveItemDetails", "POST", listOf(mapOf(
             "items" to listOf(mapOf("drivewsid" to itemId, "partialData" to false, "includeHierarchy" to false)),
         )))
-        val results = reply.json().takeIf { it.isJsonArray }?.asJsonArray
+        reply.itemDetails()?.takeIf { it.id == itemId }
+    }
+
+    override suspend fun findItemAtPath(path: String): DriveItem? = mutex.withLock {
+        val reply = try {
+            driveRequest(ready().docs, "/ws/$CLOUD_DOCS/list/lookup_by_path", "POST",
+                data = path, query = mapOf("unified_format" to "true"))
+        } catch (failure: ProtocolFailure) {
+            if (failure.httpStatus == 404) return@withLock null
+            throw failure
+        }
+        reply.itemDetails()
+    }
+
+    private fun Reply.itemDetails(): DriveItem? {
+        val results = json().takeIf { it.isJsonArray }?.asJsonArray
             ?: throw ProtocolFailure("Unerwartete Apple-Dokumentantwort")
-        if (results.size() == 0) return@withLock null
+        if (results.size() == 0) return null
         val result = results.singleObject()
-        when (result.optionalString("status")) {
+        return when (result.optionalString("status")) {
             "NOT_FOUND", "ID_NOT_FOUND", "ITEM_NOT_FOUND" -> null
-            "", "OK" -> result.toDriveItem().takeIf { it.id == itemId }
+            "", "OK" -> result.toDriveItem()
             else -> throw ProtocolFailure("Apple konnte das Dokument nicht lesen.")
         }
     }
@@ -589,7 +604,7 @@ class AppleClient internal constructor(
             in 200..299 -> Unit
             401, 421 -> throw ReauthenticationRequired()
             423 -> throw WebAccessRequired()
-            else -> throw ProtocolFailure("Apple-Dienst HTTP $status")
+            else -> throw ProtocolFailure("Apple-Dienst HTTP $status", httpStatus = status)
         }
     }
 

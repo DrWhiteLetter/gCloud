@@ -65,6 +65,14 @@ internal data class DriveState(
 }
 
 internal data class PendingMove(val source: List<Folder>, val items: List<DriveItem>)
+
+internal fun DriveState.offlineLocation(item: DriveItem): OfflineLocation {
+    val segments = path.drop(1).map(Folder::name) + item.name
+    val remotePath = segments.takeIf { parts -> parts.none { it.isBlank() || it == "." || it == ".." || '/' in it } }
+        ?.joinToString("/")
+    return OfflineLocation(path.last().id, remotePath)
+}
+
 internal data class ChangeReport(
     val summary: String,
     val failures: List<String> = emptyList(),
@@ -543,7 +551,7 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
         if (current.page != AccountPage.Drive || current.accountBusy || pinJob?.isCompleted == false) return
         pinJob = viewModelScope.launch {
             val report = try {
-                withContext(Dispatchers.IO) { app.offline.pin(item, current.path.last().id) }
+                withContext(Dispatchers.IO) { app.offline.pin(item, current.offlineLocation(item)) }
                 ChangeReport("Die Datei findest du im Browser-Menü unter „Offline-Dateien“.")
             } catch (failure: IOException) {
                 ChangeReport(failure.message ?: "Offline-Datei konnte nicht vorgemerkt werden.")

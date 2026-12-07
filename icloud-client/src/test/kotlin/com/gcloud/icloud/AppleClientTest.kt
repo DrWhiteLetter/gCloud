@@ -408,6 +408,30 @@ class AppleClientTest {
 
     private fun folderReply(items: String = "") = MockResponse().setBody("""[{"status":"OK","items":[$items]}]""")
 
+    @Test
+    fun `path lookup uses the docs service and keeps HTTP status available`(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val client = server.signedInClient()
+            val path = "gCloudTest/Foto ü.jpg"
+            val item = """[{"drivewsid":"FILE::com.apple.CloudDocs::fixed","type":"FILE","name":"Foto ü","extension":"jpg","etag":"rev2","size":"42"}]"""
+            server.enqueue(MockResponse().setBody(item))
+
+            val found = client.findItemAtPath(path)
+            assertEquals("FILE::com.apple.CloudDocs::fixed", found?.id)
+            assertEquals("rev2", found?.revision)
+            val request = server.takeRequest()
+            assertEquals("/docs/ws/com.apple.CloudDocs/list/lookup_by_path", request.requestUrl?.encodedPath)
+            assertEquals("true", request.requestUrl?.queryParameter("unified_format"))
+            assertEquals("POST", request.method)
+            assertEquals("\"$path\"", request.body.readUtf8())
+
+            server.enqueue(MockResponse().setResponseCode(404))
+            assertNull(client.findItemAtPath(path))
+            server.enqueue(MockResponse().setResponseCode(400))
+            assertEquals(400, assertFailsWith<ProtocolFailure> { client.findItemAtPath(path) }.httpStatus)
+        }
+    }
+
     private suspend fun MockWebServer.signedInClient(): AppleClient {
         val store = MemoryStore().apply { blob = """{"version":1,"cookies":[]}""" }
         enqueue(account().setHeader("Set-Cookie", "session=mock-value; Path=/"))

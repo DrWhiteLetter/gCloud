@@ -29,7 +29,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun OfflineDialog(
     sendFile: (LocalDownload, Boolean) -> String?,
-    parentHint: (String) -> String?,
+    locationHint: (String) -> OfflineLocation?,
     close: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -86,10 +86,10 @@ internal fun OfflineDialog(
                             else -> null
                         }
                         if (retryLabel != null) {
-                            val parent = parentHint(entry.itemId)
+                            val location = locationHint(entry.itemId)
                             TextButton(onClick = {
                                 action { withContext(Dispatchers.IO) {
-                                    offline.retry(entry.itemId, entry.targetRevision, parent)
+                                    offline.retry(entry.itemId, entry.targetRevision, location)
                                 } }
                             }) { Text(retryLabel) }
                         }

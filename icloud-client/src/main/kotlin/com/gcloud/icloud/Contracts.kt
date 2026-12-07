@@ -21,6 +21,7 @@ interface DriveGateway {
     suspend fun listRoot(): List<DriveItem> = listFolder(ROOT_ID)
     suspend fun listFolder(folderId: String): List<DriveItem>
     suspend fun findItem(itemId: String): DriveItem?
+    suspend fun findItemAtPath(path: String): DriveItem? = null
     suspend fun download(
         itemId: String,
         destination: OutputStream,
@@ -89,7 +90,7 @@ data class DriveItem(
 
 class ReauthenticationRequired : IOException("Die iCloud-Sitzung ist abgelaufen.")
 class WebAccessRequired : IOException("iCloud-Webzugriff oder ADP-Freigabe erforderlich.")
-class ProtocolFailure(message: String) : IOException(message)
+class ProtocolFailure(message: String, val httpStatus: Int? = null) : IOException(message)
 class DriveConflict(message: String) : IOException(message)
 class ServiceUnavailable(val phase: String) :
     IOException("Apple-Dienst vorübergehend nicht verfügbar (HTTP 503, $phase). Warte kurz und versuche es erneut.")

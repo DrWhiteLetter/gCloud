@@ -3,12 +3,14 @@ package com.gcloud
 import com.gcloud.icloud.DriveGateway
 import com.gcloud.icloud.DriveItem
 import com.gcloud.icloud.FakeDriveGateway
+import com.gcloud.icloud.ProtocolFailure
 import com.gcloud.icloud.ROOT_ID
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -57,9 +59,43 @@ class OfflineSnapshotTest {
         }
         val destination = folder.newFile()
 
-        writeOfflineSnapshot(drive, item, destination, ROOT_ID)
+        writeOfflineSnapshot(drive, item, destination, OfflineLocation(ROOT_ID, item.name))
 
         assertArrayEquals("Hello gCloud\n".encodeToByteArray(), destination.readBytes())
+    }
+
+    @Test
+    fun rejectedFolderLookupUsesExactPathMatchForTheSnapshot() = runBlocking {
+        val fake = FakeDriveGateway()
+        val item = fake.listRoot().single { it.name == "known.txt" }
+        val location = OfflineLocation("old-folder", "gCloudTest/known.txt")
+        val drive = object : DriveGateway by fake {
+            override val supportsRevisionRanges = false
+            override suspend fun listFolder(folderId: String): List<DriveItem> =
+                throw ProtocolFailure("Apple-Dienst HTTP 400", 400)
+            override suspend fun findItemAtPath(path: String): DriveItem {
+                assertEquals(location.path, path)
+                return item
+            }
+            override suspend fun findItem(itemId: String): DriveItem? = error("Unexpected single-item lookup")
+        }
+        val destination = folder.newFile()
+
+        assertEquals(item, drive.resolveOfflineItem(item.id, location))
+        writeOfflineSnapshot(drive, item, destination, location)
+
+        assertArrayEquals("Hello gCloud\n".encodeToByteArray(), destination.readBytes())
+    }
+
+    @Test
+    fun pathLookupNeverSubstitutesAnotherFileAtTheSamePath() = runBlocking {
+        val fake = FakeDriveGateway()
+        val item = fake.listRoot().single { it.name == "known.txt" }
+        val drive = object : DriveGateway by fake {
+            override suspend fun findItemAtPath(path: String): DriveItem = item.copy(id = "replacement")
+        }
+
+        assertNull(drive.resolveOfflineItem("original", OfflineLocation(ROOT_ID, item.name)))
     }
 
     @Test

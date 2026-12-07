@@ -161,8 +161,8 @@ private fun GCloudNavigation(
         }
     }
     if (showOffline) {
-        OfflineDialog(sendFile, parentHint = { id ->
-            state.path.last().id.takeIf { state.items.any { it.id == id } }
+        OfflineDialog(sendFile, locationHint = { id ->
+            state.items.firstOrNull { it.id == id }?.let(state::offlineLocation)
         }) { showOffline = false }
     }
 }
