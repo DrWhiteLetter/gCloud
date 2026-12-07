@@ -15,5 +15,5 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
-      - run: sdkmanager 'platforms;android-35' 'build-tools;36.0.0'
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;36.0.0"'
       - run: ./gradlew :app:assembleDebug :app:assembleRelease :app:lintRelease :app:testDebugUnitTest :icloud-client:test
