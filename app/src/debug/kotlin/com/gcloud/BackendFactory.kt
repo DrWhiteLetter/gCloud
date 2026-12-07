@@ -26,6 +26,8 @@ internal fun createBackend(app: GCloudApplication): Backend {
     val fake = FakeAccountSession(TwoFactorChallenge.Device(listOf(TrustedPhone("1", "•• 42"))))
     val rootsUri = DocumentsContract.buildRootsUri(ProbeDocumentsProvider.AUTHORITY)
     val account = object : AccountSession by fake {
+        override fun cachedAccountId(): String? = "test-account".takeIf { store.load() == DEMO_SESSION }
+
         override suspend fun verifyCode(code: CharArray): SessionState =
             fake.verifyCode(code).also {
                 store.save(DEMO_SESSION)

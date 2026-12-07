@@ -95,6 +95,8 @@ internal fun DriveScreen(
     state: DriveState,
     model: DriveViewModel,
     sendFile: (LocalDownload, Boolean) -> String?,
+    onPrivacy: () -> Unit,
+    onOffline: () -> Unit,
 ) {
     var confirmLogout by remember { mutableStateOf(false) }
     var saveQueue by remember { mutableStateOf(false) }
@@ -133,7 +135,8 @@ internal fun DriveScreen(
                 BrowserHeader(state, model, onLogout = { confirmLogout = true }, onSaveQueue = { saveQueue = true }, onSearch = {
                     searchOpen = !searchOpen
                     if (!searchOpen) model.setSearch("")
-                }, onCreate = { nameRequest = NameRequest() }, onImport = openPicker)
+                }, onCreate = { nameRequest = NameRequest() }, onImport = openPicker, onPrivacy = onPrivacy,
+                    onOffline = onOffline)
                 Breadcrumbs(state.path, !busy, model::navigateTo)
                 if (searchOpen) {
                     OutlinedTextField(
@@ -265,7 +268,7 @@ internal fun DriveScreen(
     if (confirmLogout) AlertDialog(
         onDismissRequest = { confirmLogout = false },
         title = { Text("Lokal abmelden?") },
-        text = { Text("Aktive Downloads werden abgebrochen. Die in gCloud abgelegten Kopien werden entfernt.") },
+        text = { Text("Aktive Downloads werden abgebrochen. Temporäre Kopien und Offline-Dateien werden entfernt. Ausstehende Bearbeitungen aus anderen Apps bleiben als Entwürfe auf diesem Gerät.") },
         confirmButton = {
             Button(onClick = {
                 confirmLogout = false
@@ -279,7 +282,7 @@ internal fun DriveScreen(
 @Composable
 private fun BrowserHeader(
     state: DriveState, model: DriveViewModel, onLogout: () -> Unit, onSearch: () -> Unit,
-    onCreate: () -> Unit, onImport: () -> Unit, onSaveQueue: () -> Unit,
+    onCreate: () -> Unit, onImport: () -> Unit, onSaveQueue: () -> Unit, onPrivacy: () -> Unit, onOffline: () -> Unit,
 ) {
     var settings by remember { mutableStateOf(false) }
     var sorting by remember { mutableStateOf(false) }
@@ -323,6 +326,7 @@ private fun BrowserHeader(
             DropdownMenu(expanded = settings, onDismissRequest = { settings = false }) {
                 DropdownMenuItem(text = { Text("Aktualisieren") }, onClick = { settings = false; model.refresh() },
                     leadingIcon = { Icon(Icons.Default.Refresh, null) }, enabled = !state.managementBusy)
+                DropdownMenuItem(text = { Text("Offline-Dateien") }, onClick = { settings = false; onOffline() })
                 if (com.gcloud.saf.SafWrites.supported) {
                     DropdownMenuItem(text = { Text("Dateien aus anderen Apps") }, onClick = {
                         settings = false
@@ -340,6 +344,7 @@ private fun BrowserHeader(
                     )
                 }
                 HorizontalDivider()
+                DropdownMenuItem(text = { Text("Datenschutz") }, onClick = { settings = false; onPrivacy() })
                 DropdownMenuItem(text = { Text("Lokal abmelden") }, onClick = { settings = false; onLogout() })
             }
             DropdownMenu(expanded = sorting, onDismissRequest = { sorting = false }) {

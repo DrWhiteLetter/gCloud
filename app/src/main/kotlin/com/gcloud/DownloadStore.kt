@@ -1,6 +1,7 @@
 package com.gcloud
 
 import android.content.Context
+import android.os.ParcelFileDescriptor
 import android.net.Uri
 import androidx.core.content.FileProvider
 import com.gcloud.icloud.ByteRange
@@ -17,7 +18,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-class DownloadFileProvider : FileProvider()
+class DownloadFileProvider : FileProvider() {
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {
+        if (uri.pathSegments.firstOrNull() != "offline") return super.openFile(uri, mode)
+        val app = requireNotNull(context).applicationContext as GCloudApplication
+        return app.offline.openGranted(uri, mode) { super.openFile(uri, mode) }
+    }
+}
 
 internal data class LocalDownload(val uri: Uri, val name: String)
 internal class DownloadSpaceException : IOException()
@@ -74,7 +81,7 @@ internal class DownloadStore(private val context: Context) {
             delete(work)
             throw IOException("Downloadordner fehlt")
         }
-        val name = safeFileName(item.name)
+        val name = safeDownloadFileName(item.name)
         val temporary = File(work, name)
         val target = File(ready, id)
         val available = (root.usableSpace - RESERVE_BYTES).coerceAtLeast(0)
@@ -154,15 +161,15 @@ internal class DownloadStore(private val context: Context) {
         const val RESERVE_BYTES = 32L * 1024 * 1024
         const val MAX_FILES = 64
         const val MAX_AGE_MS = 24 * 60 * 60 * 1000L
-
-        fun safeFileName(name: String): String {
-            val clean = name.replace(Regex("""[\p{Cntrl}\p{Cf}/\\]"""), "_").trim()
-                .trimStart('.').ifBlank { "Datei" }
-            if (clean.encodeToByteArray().size <= 240) return clean
-            val extension = clean.substringAfterLast('.', "")
-                .takeIf { it.matches(Regex("[a-zA-Z0-9]{1,16}")) && it != clean }
-            val stem = extension?.let { clean.removeSuffix(".$it") } ?: clean
-            return stem.take(55).trimEnd().trimEnd('.') + extension?.let { ".$it" }.orEmpty()
-        }
     }
+}
+
+internal fun safeDownloadFileName(name: String): String {
+    val clean = name.replace(Regex("""[\p{Cntrl}\p{Cf}/\\]"""), "_").trim()
+        .trimStart('.').ifBlank { "Datei" }
+    if (clean.encodeToByteArray().size <= 240) return clean
+    val extension = clean.substringAfterLast('.', "")
+        .takeIf { it.matches(Regex("[a-zA-Z0-9]{1,16}")) && it != clean }
+    val stem = extension?.let { clean.removeSuffix(".$it") } ?: clean
+    return stem.take(55).trimEnd().trimEnd('.') + extension?.let { ".$it" }.orEmpty()
 }

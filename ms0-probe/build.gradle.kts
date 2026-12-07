@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "com.gcloud.probe"
     compileSdk = 35
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
         applicationId = "com.gcloud.probe"

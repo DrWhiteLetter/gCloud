@@ -8,6 +8,7 @@ import java.time.Instant
 import java.util.Locale
 
 interface AccountSession {
+    fun cachedAccountId(): String? = null
     suspend fun login(username: String, password: CharArray): TwoFactorChallenge?
     suspend fun requestCode(phoneNumberId: String? = null)
     suspend fun verifyCode(code: CharArray): SessionState
@@ -31,7 +32,7 @@ interface DriveGateway {
     ) {
         throw DriveConflict("Dieser Dienst unterstützt keine bestätigte Transferfortsetzung.")
     }
-    suspend fun createFolder(parentId: String, name: String)
+    suspend fun createFolder(parentId: String, name: String): FolderCreation
     suspend fun uploadNew(
         parentId: String, name: String, source: File, type: String?,
         beforeCommit: (String) -> Unit = {}, progress: (TransferProgress) -> Unit,
@@ -51,6 +52,7 @@ data class ByteRange(val start: Long, val endInclusive: Long) {
 }
 
 data class TransferProgress(val bytes: Long, val total: Long?)
+enum class FolderCreation { Confirmed, VisibleAfterUnconfirmedResponse }
 
 data class TrustedPhone(val id: String, val label: String)
 
@@ -79,7 +81,10 @@ class ReauthenticationRequired : IOException("Die iCloud-Sitzung ist abgelaufen.
 class WebAccessRequired : IOException("iCloud-Webzugriff oder ADP-Freigabe erforderlich.")
 class ProtocolFailure(message: String) : IOException(message)
 class DriveConflict(message: String) : IOException(message)
-class UnconfirmedChange : IOException("iCloud hat die Änderung nicht bestätigt. Prüfe den Ordner vor einem neuen Versuch.")
+class ServiceUnavailable(val phase: String) :
+    IOException("Apple-Dienst vorübergehend nicht verfügbar (HTTP 503, $phase). Warte kurz und versuche es erneut.")
+class UnconfirmedChange(cause: IOException? = null) :
+    IOException("iCloud hat die Änderung nicht bestätigt. Prüfe den Ordner vor einem neuen Versuch.", cause)
 
 fun driveNameError(name: String): String? = when {
     name.isBlank() || name != name.trim() || name == "." || name == ".." -> "Gib einen gültigen Namen ein."
@@ -99,4 +104,4 @@ internal fun List<DriveItem>.requireAvailableName(name: String, exceptId: String
     }
 }
 
-private fun String.comparisonName(): String = Normalizer.normalize(this, Normalizer.Form.NFC).lowercase(Locale.ROOT)
+internal fun String.comparisonName(): String = Normalizer.normalize(this, Normalizer.Form.NFC).lowercase(Locale.ROOT)

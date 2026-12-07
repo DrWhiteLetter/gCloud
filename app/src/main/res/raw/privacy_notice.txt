@@ -1,0 +1,10 @@
+gCloud verbindet dein Android-Gerät direkt mit iCloud Drive. Der App-Anbieter betreibt hierfür keinen Server. gCloud enthält keine Werbung und keine integrierte Analyse oder Absturzübermittlung.
+
+Anmeldung bei Apple
+gCloud übermittelt die Kennung deines Apple Accounts und kryptografische Anmeldenachweise direkt per HTTPS an Apple. Dein Passwort wird auf dem Gerät verarbeitet und von gCloud nicht dauerhaft gespeichert. Wenn du einen Bestätigungscode eingibst, sendet gCloud ihn an Apple. Sitzungscookies werden auf dem Gerät mit Android Keystore verschlüsselt gespeichert, damit gCloud deine Sitzung wiederherstellen kann.
+
+Dateien und Android-Freigaben
+gCloud tauscht für deine Dateiaktionen Dateiinhalte und Metadaten wie Namen, Ordner und Größen mit iCloud aus. Apple kann für Dateiübertragungen eigene oder beauftragte Auslieferungsdienste einsetzen. Wenn du eine Datei übergibst oder über den Android-Dateidialog einer anderen App Zugriff erteilst, kann diese App auf die freigegebenen Daten zugreifen und eine eigene Kopie anlegen.
+
+Lokale Speicherung und Löschen
+gCloud speichert Einstellungen, ein Dokumentenverzeichnis und Arbeitskopien im privaten App-Speicher. Gewöhnliche Downloads sind temporär. Ausgewählte Offline-Dateien bleiben bis zum Entfernen oder lokalen Abmelden auf dem Gerät. Wenn eine Verbindung besteht, prüft gCloud ihre Versionskennungen bei Apple. Du entscheidest, ob gCloud eine geänderte Version als neue Offline-Kopie lädt. Beim lokalen Abmelden entfernt gCloud die gespeicherte Sitzung, Offline-Dateien und temporäre Lese- und Downloadkopien und widerruft seine Dateifreigaben. Ausstehende Bearbeitungen aus anderen Apps können als kontogebundene Entwürfe auf dem Gerät bleiben. Unter „Dateien aus anderen Apps“ kannst du verwerfbare Entwürfe löschen. Über Androids App-Einstellungen kannst du alle lokalen gCloud-Daten löschen. In iCloud und in anderen Apps gespeicherte Kopien verwaltest du dort. gCloud erstellt keinen eigenen Benutzeraccount.

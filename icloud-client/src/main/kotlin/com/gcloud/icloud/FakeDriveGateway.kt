@@ -62,6 +62,7 @@ class FakeDriveGateway(extraRootFiles: Map<String, ByteArray> = emptyMap()) : Dr
         requireDriveName(name)
         children(parentId).requireAvailableName(name)
         add(parentId, name, null)
+        FolderCreation.Confirmed
     }
 
     override suspend fun uploadNew(

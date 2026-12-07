@@ -153,15 +153,17 @@ class AppleClient internal constructor(
         code.fill('\u0000')
     }
 
+    override fun cachedAccountId(): String? = store.load()?.let(::parseSession)?.let { blob ->
+        blob.optionalString("accountId").takeIf {
+            blob.optionalString("version") == "1" && blob.optionalString("reauth") != "true" &&
+                it.isNotBlank() && it != "icloud"
+        }
+    }
+
     override suspend fun restore(): SessionState = mutex.withLock {
         services?.takeUnless { it.needsPcs }?.let { return@withLock SessionState.Restored(it.accountId) }
-        val saved = store.load()
-            ?: return@withLock if (reauth) SessionState.ReauthenticationRequired else SessionState.SignedOut
-        val blob = try {
-            gson.fromJson(saved, JsonObject::class.java)
-        } catch (_: com.google.gson.JsonParseException) {
-            null
-        }
+        val saved = store.load() ?: return@withLock if (reauth) SessionState.ReauthenticationRequired else SessionState.SignedOut
+        val blob = parseSession(saved)
         if (blob?.optionalString("version") != "1") {
             expire()
             return@withLock SessionState.ReauthenticationRequired
@@ -244,10 +246,23 @@ class AppleClient internal constructor(
         requireDriveName(name)
         folderDocument(parentId)
         children(parentId).requireAvailableName(name)
-        mutate("/createFolders", mapOf(
-            "destinationDrivewsId" to parentId,
-            "folders" to listOf(mapOf("clientId" to "FOLDER::UNKNOWN_ZONE::TempId-${UUID.randomUUID()}", "name" to name)),
-        ), "folders")
+        try {
+            mutate("/createFolders", mapOf(
+                "destinationDrivewsId" to parentId,
+                "folders" to listOf(mapOf("clientId" to "FOLDER::UNKNOWN_ZONE::TempId-${UUID.randomUUID()}", "name" to name)),
+            ), "folders")
+            FolderCreation.Confirmed
+        } catch (failure: UnconfirmedChange) {
+            val knownName = name.comparisonName()
+            val visible = try {
+                children(parentId).filter { it.name.comparisonName() == knownName }.singleOrNull()?.isFolder == true
+            } catch (check: IOException) {
+                failure.addSuppressed(check)
+                false
+            }
+            if (!visible) throw failure
+            FolderCreation.VisibleAfterUnconfirmedResponse
+        }
     }
 
     override suspend fun rename(parentId: String, item: DriveItem, name: String) = mutex.withLock {
@@ -379,8 +394,8 @@ class AppleClient internal constructor(
             commit()
         } catch (failure: IOException) {
             when (failure) {
-                is DriveConflict, is ReauthenticationRequired, is WebAccessRequired -> throw failure
-                else -> throw UnconfirmedChange()
+                is DriveConflict, is ReauthenticationRequired, is WebAccessRequired, is UnconfirmedChange -> throw failure
+                else -> throw UnconfirmedChange(failure)
             }
         }
     }
@@ -475,7 +490,7 @@ class AppleClient internal constructor(
         val needsPcs = drive.get("pcsRequired")?.asBoolean == true &&
             !cookies.contains("X-APPLE-WEBAUTH-PCS-Documents")
         val result = Services(accountId, checkedUrl(drive.string("url")), checkedUrl(docs.string("url")), needsPcs)
-        saveSession()
+        saveSession(accountId)
         services = result
         reauth = false
     }
@@ -534,8 +549,28 @@ class AppleClient internal constructor(
                 authHeaders[key]?.let { request.header(key, it) }
             }
         }
-        val body = if (method == "GET") null else (data?.let(gson::toJson) ?: "").toRequestBody(JSON)
+        val body = if (method == "GET") null else {
+            val payload = (data?.let(gson::toJson) ?: "").toRequestBody(JSON)
+            object : RequestBody() {
+                override fun contentType() = payload.contentType()
+                override fun contentLength() = payload.contentLength()
+                override fun writeTo(sink: BufferedSink) = payload.writeTo(sink)
+                override fun isOneShot() = true
+            }
+        }
         return api.newCall(request.method(method, body).build()).readResponse { response ->
+            if (response.code == 503) {
+                val phase = when {
+                    path.startsWith("/verify/") -> "Bestätigungscode"
+                    path == "/2sv/trust" -> "Zwei-Faktor-Bestätigung"
+                    path == "/signin/complete" || path == "/accountLogin" -> "Anmeldung abschließen"
+                    auth -> "Anmeldung vorbereiten"
+                    path == "/validate" -> "Sitzung wiederherstellen"
+                    path == "/createFolders" -> "Ordner anlegen"
+                    else -> "iCloud Drive"
+                }
+                throw ServiceUnavailable(phase)
+            }
             response.toReply(parseBody)
         }
     }
@@ -574,7 +609,14 @@ class AppleClient internal constructor(
         return url
     }
 
-    private fun saveSession() = store.save(gson.toJson(mapOf("version" to 1, "cookies" to cookies.snapshot())))
+    private fun parseSession(saved: String): JsonObject? = try {
+        gson.fromJson(saved, JsonObject::class.java)
+    } catch (_: com.google.gson.JsonParseException) {
+        null
+    }
+
+    private fun saveSession(accountId: String? = services?.accountId) =
+        store.save(gson.toJson(mapOf("version" to 1, "cookies" to cookies.snapshot(), "accountId" to accountId)))
 
     private fun expire() {
         store.save(gson.toJson(mapOf("version" to 1, "reauth" to true)))

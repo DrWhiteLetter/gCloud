@@ -55,6 +55,8 @@ class AppleClientTest {
             assertFalse(store.blob.orEmpty().contains("123456"))
 
             val restarted = server.client(store)
+            assertEquals("123", restarted.cachedAccountId())
+            assertNull(server.takeRequest(50, TimeUnit.MILLISECONDS))
             server.enqueue(server.account())
             assertEquals(SessionState.Restored("123"), restarted.restore())
             assertEquals("session=mock-value", server.takeRequest().getHeader("Cookie"))
@@ -64,6 +66,7 @@ class AppleClientTest {
             server.enqueue(MockResponse().setBody("""[{"status":"OK","items":[]}]"""))
             assertTrue(restarted.listFolder("folder").isEmpty())
             assertTrue(server.takeRequest().body.readUtf8().contains("folder"))
+            assertEquals("123", restarted.cachedAccountId())
             server.enqueue(MockResponse().setBody("""{"data_token":{"url":"${server.url("/asset")}"}}"""))
             server.enqueue(MockResponse().setResponseCode(330).setHeader("Location", "/data"))
             server.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 4294967296-4294967298/4294967300").setBody("abc"))
@@ -85,6 +88,7 @@ class AppleClientTest {
             assertFailsWith<ReauthenticationRequired> { restarted.listRoot() }
             assertEquals(SessionState.ReauthenticationRequired, restarted.restore())
             assertFalse(store.blob.orEmpty().contains("mock-value"))
+            assertNull(restarted.cachedAccountId())
             assertEquals(SessionState.ReauthenticationRequired, server.client(store).restore())
             restarted.logout()
             assertNull(store.blob)
@@ -139,6 +143,7 @@ class AppleClientTest {
             val store = MemoryStore().apply {
                 blob = """{"version":1,"cookies":["https://localhost\nsession=expired; path=/"]}"""
             }
+            assertNull(server.client(store).cachedAccountId())
             server.enqueue(MockResponse().setResponseCode(401))
             assertEquals(SessionState.ReauthenticationRequired, server.client(store).restore())
             assertEquals("/setup/validate", server.takeRequest().requestUrl?.encodedPath)
@@ -206,6 +211,50 @@ class AppleClientTest {
     }
 
     @Test
+    fun `503 after cancelling two factor sign in identifies the phase and does not replay login POST`(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val client = server.client(MemoryStore())
+            server.enqueueSignIn("""{"noTrustedDevices":false}""")
+            assertIs<TwoFactorChallenge.Device>(client.login("test@example.invalid", "synthetic".toCharArray()))
+            repeat(5) { assertTrue(server.takeRequest(1, TimeUnit.SECONDS) != null) }
+            client.logout()
+            server.enqueue(MockResponse())
+            server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+
+            val failure = assertFailsWith<ServiceUnavailable> {
+                client.login("test@example.invalid", "synthetic".toCharArray())
+            }
+            assertEquals("Anmeldung vorbereiten", failure.phase)
+            assertEquals("/auth/authorize/signin", server.takeRequest().requestUrl?.encodedPath)
+            assertEquals("/auth/federate", server.takeRequest().requestUrl?.encodedPath)
+            assertNull(server.takeRequest(200, TimeUnit.MILLISECONDS))
+        }
+    }
+
+    @Test
+    fun `uncertain create is checked by listing without a second create`(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val client = server.signedInClient()
+            val folder = """{"drivewsid":"FOLDER::com.apple.CloudDocs::new","type":"FOLDER","name":"Übung"}"""
+            server.enqueue(folderReply())
+            server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+            server.enqueue(folderReply(folder))
+
+            assertEquals(FolderCreation.VisibleAfterUnconfirmedResponse, client.createFolder(ROOT_ID, "Übung"))
+            assertEquals(listOf("/drive/retrieveItemDetailsInFolders", "/drive/createFolders", "/drive/retrieveItemDetailsInFolders"),
+                List(3) { server.takeRequest().requestUrl?.encodedPath })
+            assertNull(server.takeRequest(200, TimeUnit.MILLISECONDS))
+
+            server.enqueue(folderReply())
+            server.enqueue(MockResponse().setBody("""{"folders":[{}]}"""))
+            server.enqueue(folderReply(folder.replace("\"FOLDER\",\"name\"", "\"FILE\",\"name\"")))
+            assertFailsWith<UnconfirmedChange> { client.createFolder(ROOT_ID, "Übung") }
+            repeat(3) { assertTrue(server.takeRequest(1, TimeUnit.SECONDS) != null) }
+            assertNull(server.takeRequest(200, TimeUnit.MILLISECONDS))
+        }
+    }
+
+    @Test
     fun `file mutations use selected revisions and refuse stale writes`(): Unit = runBlocking {
         MockWebServer().use { server ->
             val client = server.signedInClient()
@@ -216,7 +265,7 @@ class AppleClientTest {
             val item = DriveItem(id, "Muster.txt", -1, false, revision = "r1")
             server.enqueue(folderReply())
             server.enqueue(MockResponse().setBody("""{"folders":[{"status":"OK"}]}"""))
-            client.createFolder(ROOT_ID, "Übung")
+            assertEquals(FolderCreation.Confirmed, client.createFolder(ROOT_ID, "Übung"))
             server.takeRequest()
             val create = server.takeRequest()
             assertEquals("/drive/createFolders", create.requestUrl?.encodedPath)

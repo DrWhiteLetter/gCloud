@@ -3,13 +3,16 @@ package com.gcloud
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.gcloud.icloud.DriveItem
 import com.gcloud.icloud.DriveConflict
+import com.gcloud.icloud.FolderCreation
 import com.gcloud.icloud.ProtocolFailure
 import com.gcloud.icloud.ROOT_ID
 import com.gcloud.icloud.ReauthenticationRequired
+import com.gcloud.icloud.ServiceUnavailable
 import com.gcloud.icloud.SessionState
 import com.gcloud.icloud.TransferProgress
 import com.gcloud.icloud.TwoFactorChallenge
@@ -98,6 +101,7 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
     private var downloadJob: Job? = null
     private var managementJob: Job? = null
     private var previewJob: Job? = null
+    private var pinJob: Job? = null
     private var folderRequest = 0L
 
     init {
@@ -179,6 +183,7 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
         withContext(Dispatchers.IO) {
             app.saf.changeAccount {
                 account.logout()
+                app.offline.clear()
                 app.downloads.clear()
                 staging.clear()
             }
@@ -226,7 +231,10 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
     private fun enterDrive() {
         mutable.update { it.copy(page = AccountPage.Drive, challenge = null, codeDestination = null) }
         app.saf.notifyRoots()
-        viewModelScope.launch(Dispatchers.IO) { app.safWrites.schedulePending() }
+        viewModelScope.launch(Dispatchers.IO) {
+            app.safWrites.schedulePending()
+            app.offline.schedulePending()
+        }
         load(rootPath)
     }
 
@@ -241,7 +249,7 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
 
     private suspend fun stopDriveWork() {
         folderRequest++
-        val jobs = listOfNotNull(listJob, downloadJob, managementJob, previewJob)
+        val jobs = listOfNotNull(listJob, downloadJob, managementJob, previewJob, pinJob)
         jobs.forEach { it.cancel() }
         jobs.joinAll()
         mutable.update { it.copy(loading = false, transfer = null) }
@@ -329,9 +337,15 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
     fun createFolder(name: String) {
         val parent = state.value.path.last().id
         manage {
-            drive.createFolder(parent, name)
+            val result = drive.createFolder(parent, name)
             app.saf.changed(parent)
-            ChangeReport("Ordner erstellt.")
+            when (result) {
+                FolderCreation.Confirmed -> ChangeReport("Ordner erstellt.")
+                FolderCreation.VisibleAfterUnconfirmedResponse -> {
+                    Log.w("gCloudSupport", "Ordner anlegen: Ordner nach unklarer Antwort sichtbar")
+                    ChangeReport("Ordner ist vorhanden.", listOf("gCloud hat die Ordnerliste nach einer unklaren iCloud-Antwort geprüft."))
+                }
+            }
         }
     }
 
@@ -524,6 +538,20 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
         mutable.update { it.copy(appearance = value) }
     }
 
+    fun pinOffline(item: DriveItem) {
+        val current = state.value
+        if (current.page != AccountPage.Drive || current.accountBusy || pinJob?.isCompleted == false) return
+        pinJob = viewModelScope.launch {
+            val report = try {
+                withContext(Dispatchers.IO) { app.offline.pin(item) }
+                ChangeReport("Die Datei findest du im Browser-Menü unter „Offline-Dateien“.")
+            } catch (failure: IOException) {
+                ChangeReport(failure.message ?: "Offline-Datei konnte nicht vorgemerkt werden.")
+            }
+            mutable.update { it.copy(change = report, selected = null, selection = emptySet()) }
+        }
+    }
+
     fun startDownload(item: DriveItem) {
         if (item.isFolder || state.value.accountBusy || state.value.managementBusy || state.value.page != AccountPage.Drive ||
             downloadJob?.isCompleted == false
@@ -569,10 +597,19 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
 }
 
 private fun Exception.description(): String = when (this) {
-    is DriveConflict, is UnconfirmedChange, is ReauthenticationRequired -> message.orEmpty()
+    is DriveConflict, is ReauthenticationRequired -> message.orEmpty()
+    is ServiceUnavailable -> {
+        Log.w("gCloudSupport", "HTTP 503 · $phase")
+        message.orEmpty()
+    }
+    is UnconfirmedChange -> {
+        val unavailable = cause as? ServiceUnavailable
+        Log.w("gCloudSupport", if (unavailable == null) "iCloud-Änderung unbestätigt" else "HTTP 503 · ${unavailable.phase} · Änderung unbestätigt")
+        message.orEmpty()
+    }
     is WebAccessRequired -> "iCloud Drive wartet auf Webzugriff oder auf die Freigabe auf einem vertrauenswürdigen Apple-Gerät (ADP)."
     is ProtocolFailure -> message ?: "Der iCloud-Dienst konnte die Anfrage nicht abschließen."
     is DownloadSpaceException -> "Der freie Gerätespeicher oder das lokale Downloadlimit reicht für diese Datei nicht aus."
-    is IOException -> "Der Vorgang ist fehlgeschlagen. Prüfe Verbindung und freien Gerätespeicher."
+    is IOException -> "Der Vorgang konnte wegen eines Ein-/Ausgabefehlers nicht abgeschlossen werden."
     else -> "Der Vorgang konnte nicht abgeschlossen werden. Bitte versuche es erneut."
 }

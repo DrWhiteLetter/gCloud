@@ -108,6 +108,9 @@ internal fun EntryMenuItems(
             enabled = state.transfer?.active != true,
             onClick = { closeMenu(); model.startDownload(item) },
         )
+        if (item.canPinOffline()) {
+            DropdownMenuItem(text = { Text("Offline speichern") }, onClick = { closeMenu(); model.pinOffline(item) })
+        }
     }
     if (item.manageable && state.canManage) {
         DropdownMenuItem(text = { Text("Umbenennen") }, onClick = { closeMenu(); onRename() })

@@ -6,14 +6,15 @@ plugins {
 
 android {
     namespace = "com.gcloud"
-    compileSdk = 35
+    compileSdk = 36
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
         applicationId = "com.gcloud"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 8
-        versionName = "0.5.0-beta.1"
+        targetSdk = 36
+        versionCode = 11
+        versionName = "0.5.0-beta.4"
     }
 
     buildTypes {

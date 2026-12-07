@@ -4,7 +4,7 @@ gCloud ist ein unabhängiger Android-Dateibrowser für iCloud Drive. Der Entwick
 
 ## Demo bauen
 
-Voraussetzungen sind JDK 17, Android SDK Platform 35 und Android SDK Build-Tools 36.0.0. Android Studio richtet den SDK-Pfad beim Öffnen des Projekts ein. Für einen Build im Terminal kannst du den SDK-Pfad per `ANDROID_HOME` setzen.
+Voraussetzungen sind JDK 17, Android SDK Platform 36 und Android SDK Build-Tools 36.0.0. Android Studio richtet den SDK-Pfad beim Öffnen des Projekts ein. Für einen Build im Terminal kannst du den SDK-Pfad per `ANDROID_HOME` setzen.
 
 ```sh
 ./gradlew :app:assembleDebug
@@ -21,8 +21,12 @@ Starte **gCloud Demo** auf einem Emulator oder Android-Gerät. Der Hauptbildschi
 
 Das Repository enthält den experimentellen iCloud-Client. Die Release-Variante nutzt Apples undokumentierte Webschnittstelle. Änderungen bei Apple können den Zugriff unterbrechen. Die Emulatorprüfung der Schreibfunktionen erfolgte mit Demo-Daten. Die physische Geräteabnahme steht aus.
 
+Über das Dateimenü kannst du ausgewählte Dateiversionen offline speichern. Die schreibgeschützten Kopien findest du unter **Browser-Menü → Offline-Dateien**. Beim Wiederherstellen der Sitzung ist die Liste ebenfalls erreichbar. Neue iCloud-Versionen werden zur Übernahme angeboten. Offline-Kopien belegen zusammen bis zu 1 GiB und werden beim lokalen Abmelden entfernt.
+
+Mit `./gradlew :app:bundleRelease` erstellst du ein unsigniertes Android App Bundle unter `app/build/outputs/bundle/release/app-release.aab`. Für Google Play wird das Bundle separat mit dem registrierten Upload-Schlüssel signiert.
+
 Das Projekt ist unabhängig von Apple und Google. Hinweise zu Fehlern sind als GitHub-Issue willkommen. Entferne vor dem Teilen von Logs oder Screenshots Kontonamen, Sitzungsdaten und private Dateinamen.
 
 ## Lizenz
 
-Der eigene gCloud-Quellcode steht unter der [MIT-Lizenz](LICENSE). Der iCloud-Client basiert teilweise auf dem [Rclone-iCloud-Backend](https://github.com/rclone/rclone/tree/e982ff36668f5130d94b4f70409babb3d964df42/backend/iclouddrive). Der zugehörige [MIT-Hinweis](app/src/main/assets/licenses/rclone.txt) ist im Repository enthalten. Der Gradle Wrapper und externe Abhängigkeiten behalten ihre jeweiligen Lizenzen.
+Der eigene gCloud-Quellcode steht unter der [MIT-Lizenz](LICENSE). Der iCloud-Client basiert teilweise auf dem [Rclone-iCloud-Backend](https://github.com/rclone/rclone/tree/e982ff36668f5130d94b4f70409babb3d964df42/backend/iclouddrive). Das Android-Bundle enthält die [Lizenzhinweise und die Liste der Laufzeitabhängigkeiten](app/src/main/assets/licenses/third-party.txt).

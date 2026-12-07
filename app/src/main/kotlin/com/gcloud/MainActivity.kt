@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -75,7 +77,9 @@ class MainActivity : ComponentActivity() {
             }
             MaterialTheme(colorScheme = if (dark) darkColors else lightColors) {
                 Surface(Modifier.fillMaxSize()) {
-                    GCloudNavigation(state, model, ::sendFile)
+                    var showPrivacy by remember { mutableStateOf(false) }
+                    GCloudNavigation(state, model, ::sendFile) { showPrivacy = true }
+                    if (showPrivacy) PrivacyDialog { showPrivacy = false }
                 }
             }
         }
@@ -120,9 +124,12 @@ private fun GCloudNavigation(
     state: DriveState,
     model: DriveViewModel,
     sendFile: (LocalDownload, Boolean) -> String?,
+    onPrivacy: () -> Unit,
 ) {
     val nav = rememberNavController()
+    var showOffline by remember { mutableStateOf(false) }
     LaunchedEffect(state.page) {
+        if (state.page == AccountPage.SignIn || state.page == AccountPage.Code) showOffline = false
         if (nav.currentDestination?.route != state.page.name) {
             nav.navigate(state.page.name) {
                 popUpTo(nav.graph.id) { inclusive = true }
@@ -139,18 +146,21 @@ private fun GCloudNavigation(
                     Button(onClick = model::restore, enabled = !state.accountBusy) { Text("Erneut versuchen") }
                     TextButton(onClick = model::logout, enabled = !state.accountBusy) { Text("Lokal abmelden") }
                 }
+                TextButton(onClick = { showOffline = true }) { Text("Offline-Dateien") }
+                TextButton(onClick = onPrivacy) { Text("Datenschutz") }
             }
         }
         composable(AccountPage.SignIn.name) {
-            if (state.page == AccountPage.SignIn) SignInScreen(state, model)
+            if (state.page == AccountPage.SignIn) SignInScreen(state, model, onPrivacy)
         }
         composable(AccountPage.Code.name) {
-            if (state.page == AccountPage.Code) CodeScreen(state, model)
+            if (state.page == AccountPage.Code) CodeScreen(state, model, onPrivacy)
         }
         composable(AccountPage.Drive.name) {
-            if (state.page == AccountPage.Drive) DriveScreen(state, model, sendFile)
+            if (state.page == AccountPage.Drive) DriveScreen(state, model, sendFile, onPrivacy) { showOffline = true }
         }
     }
+    if (showOffline) OfflineDialog(sendFile) { showOffline = false }
 }
 
 @Composable
@@ -171,11 +181,15 @@ private fun AccountCard(title: String, content: @Composable ColumnScope.() -> Un
 }
 
 @Composable
-private fun SignInScreen(state: DriveState, model: DriveViewModel) {
+private fun SignInScreen(state: DriveState, model: DriveViewModel, onPrivacy: () -> Unit) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     AccountCard("Mit Apple Account anmelden") {
-        if (BuildConfig.DEBUG) Text("Demo mit Testdaten. Gib beliebige Testdaten und einen sechsstelligen Code ein.")
+        if (BuildConfig.DEBUG) {
+            Text("Demo mit Testdaten. Gib beliebige Testdaten und einen sechsstelligen Code ein.")
+        } else {
+            Text("gCloud verarbeitet dein Passwort auf dem Gerät. Kontodaten und Anmeldenachweise gehen direkt per HTTPS an Apple.")
+        }
         OutlinedTextField(
             username, { username = it }, Modifier.fillMaxWidth(), label = { Text("Apple Account") },
             enabled = !state.accountBusy, singleLine = true,
@@ -195,11 +209,12 @@ private fun SignInScreen(state: DriveState, model: DriveViewModel) {
                 model.login(username, secret)
             },
         ) { Text("Anmelden") }
+        TextButton(onClick = onPrivacy) { Text("Datenschutz") }
     }
 }
 
 @Composable
-private fun CodeScreen(state: DriveState, model: DriveViewModel) {
+private fun CodeScreen(state: DriveState, model: DriveViewModel, onPrivacy: () -> Unit) {
     var code by remember { mutableStateOf("") }
     BackHandler { if (!state.accountBusy) model.logout() }
     AccountCard("Zwei-Faktor-Authentifizierung") {
@@ -239,7 +254,22 @@ private fun CodeScreen(state: DriveState, model: DriveViewModel) {
         }
         AccountStatus(state)
         TextButton(onClick = model::logout, enabled = !state.accountBusy) { Text("Anmeldung abbrechen") }
+        TextButton(onClick = onPrivacy) { Text("Datenschutz") }
     }
+}
+
+@Composable
+private fun PrivacyDialog(onDismiss: () -> Unit) {
+    val resources = LocalContext.current.resources
+    val notice = remember(resources) {
+        resources.openRawResource(R.raw.privacy_notice).bufferedReader().use { it.readText().trim() }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Datenschutz") },
+        text = { Text(notice, Modifier.verticalScroll(rememberScrollState())) },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Schließen") } },
+    )
 }
 
 @Composable
