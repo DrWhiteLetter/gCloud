@@ -22,6 +22,7 @@ import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -84,11 +85,13 @@ internal data class PreviewState(val item: DriveItem, val file: FilePreview? = n
 
 internal data class DownloadState(
     val item: DriveItem,
+    val parentId: String,
     val active: Boolean = true,
     val progress: TransferProgress = TransferProgress(0, item.size.takeIf { it >= 0 }),
     val file: LocalDownload? = null,
     val message: String? = null,
     val canResume: Boolean = false,
+    val restarted: Boolean = false,
 )
 
 internal class DriveViewModel(application: Application) : AndroidViewModel(application) {
@@ -560,15 +563,19 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun startDownload(item: DriveItem) {
+    fun startDownload(item: DriveItem, parentId: String = state.value.path.last().id) {
         if (item.isFolder || state.value.accountBusy || state.value.managementBusy || state.value.page != AccountPage.Drive ||
             downloadJob?.isCompleted == false
         ) return
-        mutable.update { it.copy(transfer = DownloadState(item)) }
+        mutable.update { it.copy(transfer = DownloadState(item, parentId)) }
         downloadJob = viewModelScope.launch {
+            var accountId: String? = null
             try {
                 val file = withContext(Dispatchers.IO) {
-                    app.downloads.download(drive, item) { update ->
+                    accountId = account.cachedAccountId()
+                    app.downloads.download(drive, item, accountId, parentId, onRestart = {
+                        mutable.update { it.copy(transfer = it.transfer?.copy(restarted = true)) }
+                    }) { update ->
                         mutable.update { current ->
                             val progress = update.copy(total = update.total ?: item.size.takeIf { it > 0 })
                             current.copy(transfer = current.transfer?.copy(progress = progress))
@@ -579,21 +586,27 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
             } catch (failure: Exception) {
                 when (failure) {
                     is CancellationException -> {
-                        finishTransfer(message = "Download abgebrochen.")
+                        val canResume = withContext(NonCancellable + Dispatchers.IO) {
+                            app.downloads.canResume(item, accountId)
+                        }
+                        finishTransfer(message = "Download abgebrochen.", canResume = canResume)
                         throw failure
                     }
                     is ReauthenticationRequired -> expired()
-                    else -> finishTransfer(message = failure.description())
+                    else -> {
+                        val canResume = withContext(Dispatchers.IO) { app.downloads.canResume(item, accountId) }
+                        finishTransfer(message = failure.description(), canResume = canResume)
+                    }
                 }
             }
         }
     }
 
-    private fun finishTransfer(file: LocalDownload? = null, message: String? = null) {
+    private fun finishTransfer(file: LocalDownload? = null, message: String? = null, canResume: Boolean = false) {
         mutable.update {
             val transfer = it.transfer
             it.copy(transfer = transfer?.copy(active = false, file = file, message = message,
-                canResume = file == null && app.downloads.canResume(transfer.item)))
+                canResume = canResume))
         }
     }
 

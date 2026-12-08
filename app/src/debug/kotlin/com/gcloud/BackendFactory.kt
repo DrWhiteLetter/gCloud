@@ -3,6 +3,7 @@ package com.gcloud
 import android.provider.DocumentsContract
 import com.gcloud.icloud.AccountSession
 import com.gcloud.icloud.ByteRange
+import com.gcloud.icloud.DownloadResume
 import com.gcloud.icloud.DriveGateway
 import com.gcloud.icloud.DriveConflict
 import com.gcloud.icloud.DriveItem
@@ -87,6 +88,15 @@ internal fun createBackend(app: GCloudApplication): Backend {
                 fixtures.downloadRevision(item, destination, range, progress)
             }
         }
+
+        override suspend fun downloadResumable(
+            item: DriveItem,
+            parentId: String?,
+            destination: OutputStream,
+            resume: DownloadResume?,
+            onValidator: (String) -> Unit,
+            progress: (TransferProgress) -> Unit,
+        ) = super<DriveGateway>.downloadResumable(item, parentId, destination, resume, onValidator, progress)
     }
     return Backend(account, drive)
 }

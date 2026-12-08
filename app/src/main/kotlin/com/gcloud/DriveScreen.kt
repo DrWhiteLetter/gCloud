@@ -637,6 +637,10 @@ private fun DownloadPanel(
                 else IconButton(onClick = model::dismissDownload) { Icon(Icons.Default.Close, "Downloadstatus schließen") }
             }
             if (transfer.active) {
+                if (transfer.restarted) {
+                    Text("Der Download beginnt von vorn.",
+                        Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
                 val progress = transfer.progress
                 val total = progress.total?.takeIf { it > 0 }
                 val bytes = Formatter.formatShortFileSize(context, progress.bytes)
@@ -657,7 +661,7 @@ private fun DownloadPanel(
                         TextButton(enabled = !busy, onClick = { launchError = sendFile(file, false) }) { Text("Öffnen") }
                         TextButton(enabled = !busy, onClick = { launchError = sendFile(file, true) }) { Text("Teilen") }
                     } else {
-                        TextButton(enabled = !busy, onClick = { model.startDownload(transfer.item) }) {
+                        TextButton(enabled = !busy, onClick = { model.startDownload(transfer.item, transfer.parentId) }) {
                             Text(if (transfer.canResume) "Fortsetzen" else "Von vorn laden")
                         }
                     }

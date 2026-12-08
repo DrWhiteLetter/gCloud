@@ -33,6 +33,24 @@ interface DriveGateway {
     ) {
         throw DriveConflict("Dieser Dienst unterstützt keine bestätigte Transferfortsetzung.")
     }
+    suspend fun downloadResumable(
+        item: DriveItem,
+        parentId: String?,
+        destination: OutputStream,
+        resume: DownloadResume?,
+        onValidator: (String) -> Unit,
+        progress: (TransferProgress) -> Unit,
+    ) {
+        val revision = item.revision
+        if (!supportsRevisionRanges || revision == null || item.size <= 0) {
+            if (resume != null) throw DownloadResumeRejected()
+            download(item.id, destination, progress = progress)
+            return
+        }
+        if (resume != null && resume.validator != revision) throw DownloadResumeRejected()
+        onValidator(revision)
+        downloadRevision(item, destination, ByteRange(resume?.offset ?: 0, item.size - 1), progress)
+    }
     suspend fun createFolder(parentId: String, name: String): FolderCreation
     suspend fun uploadNew(
         parentId: String, name: String, source: File, type: String?,
@@ -63,6 +81,8 @@ data class ByteRange(val start: Long, val endInclusive: Long) {
 }
 
 data class TransferProgress(val bytes: Long, val total: Long?)
+data class DownloadResume(val offset: Long, val validator: String)
+class DownloadResumeRejected : IOException("Der Download muss neu gestartet werden.")
 enum class FolderCreation { Confirmed, VisibleAfterUnconfirmedResponse }
 
 data class TrustedPhone(val id: String, val label: String)

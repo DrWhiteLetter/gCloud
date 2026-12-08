@@ -4,8 +4,12 @@ import android.content.Context
 import android.os.ParcelFileDescriptor
 import android.net.Uri
 import androidx.core.content.FileProvider
-import com.gcloud.icloud.ByteRange
+import com.gcloud.icloud.DownloadResume
+import com.gcloud.icloud.DownloadResumeRejected
 import com.gcloud.icloud.DriveConflict
+import com.gcloud.icloud.ProtocolFailure
+import com.gcloud.icloud.ReauthenticationRequired
+import com.gcloud.saf.digestKey
 import com.gcloud.icloud.DriveGateway
 import com.gcloud.icloud.DriveItem
 import com.gcloud.icloud.TransferProgress
@@ -35,12 +39,10 @@ internal class DownloadStore(private val context: Context) {
     private val staging = File(root, "partial")
     private val ready = File(root, "ready")
     private val authority = "${context.packageName}.downloads"
-    private data class Partial(val id: String, val item: DriveItem, val file: File)
-    @Volatile private var partial: Partial? = null
+    private val checkpoint = DownloadCheckpoint(staging)
 
     fun prune() {
-        partial = null
-        delete(staging)
+        if (staging.exists() && checkpoint.read() == null) delete(staging)
         pruneReady()
     }
 
@@ -49,20 +51,41 @@ internal class DownloadStore(private val context: Context) {
         ready.listFiles().orEmpty().filter { it.lastModified() < cutoff }.forEach(::remove)
     }
 
-    fun canResume(item: DriveItem): Boolean = partial?.item == item
+    fun canResume(item: DriveItem, accountId: String?): Boolean =
+        checkpointKey(item, accountId)?.let { checkpoint.read(it, item.size) } != null
 
     suspend fun download(
         drive: DriveGateway,
         item: DriveItem,
+        accountId: String?,
+        parentId: String?,
+        onRestart: () -> Unit,
         progress: (TransferProgress) -> Unit,
     ): LocalDownload {
-        val revisionBound = drive.supportsRevisionRanges && item.revision != null && item.size > 0
-        val previous = partial?.takeIf { revisionBound && it.item == item && it.file.length() in 1 until item.size }
-        partial = null
-        if (previous == null) delete(staging)
+        val key = checkpointKey(item, accountId)
+        val resume = key?.let { checkpoint.read(it, item.size) }
+        return try {
+            download(drive, item, key, parentId, resume, progress)
+        } catch (_: DownloadResumeRejected) {
+            if (resume == null) throw IOException("Download konnte nicht gestartet werden")
+            onRestart()
+            progress(TransferProgress(0, item.size))
+            download(drive, item, key, parentId, null, progress)
+        }
+    }
+
+    private suspend fun download(
+        drive: DriveGateway,
+        item: DriveItem,
+        key: String?,
+        parentId: String?,
+        resume: DownloadResume?,
+        progress: (TransferProgress) -> Unit,
+    ): LocalDownload {
+        if (resume == null) delete(staging)
         pruneReady()
         val knownSize = item.size.coerceAtLeast(0)
-        val offset = previous?.file?.length() ?: 0L
+        val offset = resume?.offset ?: 0L
         val remaining = knownSize - offset
         if (knownSize > QUOTA_BYTES) throw DownloadSpaceException()
         val existing = ready.listFiles().orEmpty().sortedBy { it.lastModified() }.toMutableList()
@@ -75,27 +98,19 @@ internal class DownloadStore(private val context: Context) {
             remove(oldest)
         }
 
-        val id = previous?.id ?: UUID.randomUUID().toString()
-        val work = File(staging, id)
-        if ((!work.isDirectory && !work.mkdirs()) || (!ready.isDirectory && !ready.mkdirs())) {
-            delete(work)
+        if ((!staging.isDirectory && !staging.mkdirs()) || (!ready.isDirectory && !ready.mkdirs())) {
             throw IOException("Downloadordner fehlt")
         }
         val name = safeDownloadFileName(item.name)
-        val temporary = File(work, name)
-        val target = File(ready, id)
-        val available = (root.usableSpace - RESERVE_BYTES).coerceAtLeast(0)
-        val quota = QUOTA_BYTES - used - offset
-        if (remaining > minOf(available, quota)) {
-            delete(work)
-            throw DownloadSpaceException()
-        }
+        val target = File(ready, UUID.randomUUID().toString())
+        val limit = minOf((root.usableSpace - RESERVE_BYTES).coerceAtLeast(0), QUOTA_BYTES - used - offset)
+        if (remaining > limit) throw DownloadSpaceException()
 
         var committed = false
+        var keepPartial = false
         try {
             val job = currentCoroutineContext()
-            val limit = minOf(available, quota)
-            FileOutputStream(temporary, offset > 0).use { file ->
+            FileOutputStream(checkpoint.content, resume != null).use { file ->
                 var written = 0L
                 val output = object : OutputStream() {
                     override fun write(value: Int) = write(byteArrayOf(value.toByte()), 0, 1)
@@ -107,39 +122,38 @@ internal class DownloadStore(private val context: Context) {
                         written += length
                     }
                 }
-                if (revisionBound) {
-                    progress(TransferProgress(offset, knownSize))
-                    drive.downloadRevision(item, output, ByteRange(offset, knownSize - 1)) { update ->
-                        progress(TransferProgress(offset + update.bytes, knownSize))
-                    }
-                    if (written != remaining) throw IOException("Download unvollständig")
-                } else {
-                    drive.download(item.id, output) { update ->
-                        if ((update.total ?: 0) > limit) throw DownloadSpaceException()
-                        progress(update)
-                    }
+                drive.downloadResumable(item, parentId, output, resume, { validator ->
+                    if (key != null && resume == null) checkpoint.record(key, validator)
+                }) { update ->
+                    if ((update.total ?: 0) > limit) throw DownloadSpaceException()
+                    progress(TransferProgress(offset + update.bytes, update.total?.plus(offset)))
                 }
+                if (resume != null && written != remaining) throw ProtocolFailure("Download unvollständig")
             }
             job.ensureActive()
-            if (!work.renameTo(target)) throw IOException("Download konnte nicht abgelegt werden")
+            if (!target.mkdir() || !checkpoint.content.renameTo(File(target, name))) {
+                throw IOException("Download konnte nicht abgelegt werden")
+            }
             val result = LocalDownload(FileProvider.getUriForFile(context, authority, File(target, name)), name)
             committed = true
             return result
         } catch (failure: Exception) {
-            if (revisionBound && temporary.length() in 1 until knownSize &&
-                (failure is CancellationException || failure is IOException && failure !is DriveConflict && failure !is DownloadSpaceException)
-            ) partial = Partial(id, item, temporary)
+            val safeProtocolFailure = failure is ProtocolFailure && resume != null &&
+                failure.httpStatus?.let { it in 400..599 } == true && checkpoint.content.length() == resume.offset
+            keepPartial = key != null && (
+                failure is CancellationException || failure is IOException &&
+                    failure !is DownloadSpaceException && failure !is DriveConflict &&
+                    failure !is DownloadResumeRejected && (failure !is ProtocolFailure || safeProtocolFailure) &&
+                    failure !is ReauthenticationRequired
+                ) && checkpoint.read(key, item.size) != null
             throw failure
         } finally {
-            if (!committed) {
-                if (partial?.id != id) delete(work)
-                delete(target)
-            }
+            if (!keepPartial) delete(staging)
+            if (!committed) delete(target)
         }
     }
 
     fun clear() {
-        partial = null
         ready.listFiles().orEmpty().forEach(::remove)
         delete(root)
     }
@@ -161,6 +175,46 @@ internal class DownloadStore(private val context: Context) {
         const val RESERVE_BYTES = 32L * 1024 * 1024
         const val MAX_FILES = 64
         const val MAX_AGE_MS = 24 * 60 * 60 * 1000L
+    }
+}
+
+private fun checkpointKey(item: DriveItem, accountId: String?): String? {
+    val revision = item.revision ?: return null
+    if (accountId == null || item.size <= 0) return null
+    return digestKey(listOf(accountId, item.id, revision, item.size.toString()).joinToString("") { "${it.length}:$it" })
+}
+
+internal class DownloadCheckpoint(private val directory: File) {
+    val content = File(directory, "content")
+    private val metadata = File(directory, "checkpoint")
+
+    fun read(key: String? = null, size: Long? = null): DownloadResume? {
+        val offset = content.length()
+        if (offset <= 0 || size != null && offset >= size || metadata.length() !in 1..1024 ||
+            System.currentTimeMillis() - content.lastModified() > 24 * 60 * 60 * 1000L
+        ) return null
+        val lines = try {
+            metadata.readLines()
+        } catch (_: IOException) {
+            return null
+        }
+        if (lines.size != 2 || key != null && lines[0] != key || lines[1].isBlank()) return null
+        return DownloadResume(offset, lines[1])
+    }
+
+    fun record(key: String, validator: String) {
+        val pending = File(directory, "checkpoint.new")
+        try {
+            FileOutputStream(pending).use {
+                it.write("$key\n$validator".encodeToByteArray())
+                it.fd.sync()
+            }
+            pending.renameTo(metadata)
+        } catch (_: IOException) {
+            // The download can complete without a checkpoint.
+        } finally {
+            pending.delete()
+        }
     }
 }
 

@@ -46,36 +46,56 @@ internal suspend fun <T> Call.readResponse(read: (Response) -> T): T {
 }
 
 internal class HttpTransfer(private val client: OkHttpClient) {
+    class Validation(val size: Long, val validator: String?, val onValidator: (String) -> Unit)
+
     suspend fun download(
         request: Request,
         destination: OutputStream,
         range: ByteRange?,
+        validation: Validation? = null,
         progress: (TransferProgress) -> Unit,
     ) {
         val builder = request.newBuilder().header("Accept-Encoding", "identity")
         range?.let { builder.header("Range", "bytes=${it.start}-${it.endInclusive}") }
+        validation?.validator?.let { builder.header("If-Range", it) }
         val call = client.newCall(builder.build())
         call.readResponse { response ->
             if (response.code in setOf(301, 302, 303, 307, 308, 330)) {
                 throw DownloadRedirect(response.header("Location") ?: throw ProtocolFailure("Weiterleitungsziel fehlt"))
             }
+            val validator = response.headers("ETag").singleOrNull()?.takeIf(::isStrongDownloadValidator)
+            val encoding = response.headers("Content-Encoding").let { values ->
+                values.isEmpty() || values.singleOrNull()?.equals("identity", true) == true
+            }
+            val requestedValidator = validation?.validator
+            if (requestedValidator != null && response.code in setOf(200, 412, 416)) {
+                throw DownloadResumeRejected()
+            }
             val body = response.body ?: throw ProtocolFailure("Download ohne Inhalt")
             val total = if (range == null) {
-                if (response.code != 200) throw ProtocolFailure("Download HTTP ${response.code}")
+                if (response.code != 200) throw ProtocolFailure("Download HTTP ${response.code}", response.code)
                 body.contentLength().takeIf { it >= 0 }
             } else {
-                val match = contentRange.matchEntire(response.header("Content-Range").orEmpty())
+                val match = contentRange.matchEntire(response.headers("Content-Range").singleOrNull().orEmpty())
+                val completeSize = match?.groupValues?.get(3)?.toLongOrNull()
                 if (response.code != 206 || match == null ||
                     match.groupValues[1].toLongOrNull() != range.start ||
                     match.groupValues[2].toLongOrNull() != range.endInclusive ||
-                    (match.groupValues[3] != "*" && (match.groupValues[3].toLongOrNull() ?: 0) <= range.endInclusive) ||
-                    (body.contentLength() >= 0 && body.contentLength() != range.length)
-                ) throw ProtocolFailure("Unerwartete Range-Antwort")
+                    (match.groupValues[3] != "*" && (completeSize ?: 0) <= range.endInclusive) ||
+                    (body.contentLength() >= 0 && body.contentLength() != range.length) ||
+                    (requestedValidator != null && (validator != requestedValidator || completeSize != validation.size || !encoding))
+                ) {
+                    if (requestedValidator != null && response.code == 206) throw DownloadResumeRejected()
+                    throw ProtocolFailure("Unerwartete Range-Antwort", response.code)
+                }
                 range.length
             }
-            if (response.header("Content-Encoding")?.equals("identity", true) == false) {
+            if (!encoding) {
                 throw ProtocolFailure("Unerwartete Download-Kodierung")
             }
+            if (validation != null && validator != null &&
+                (range != null || total == null || total == validation.size)
+            ) validation.onValidator(validator)
             val buffer = ByteArray(64 * 1024)
             val source = body.byteStream()
             var bytes = 0L
@@ -103,5 +123,9 @@ internal class HttpTransfer(private val client: OkHttpClient) {
         val contentRange = Regex("bytes ([0-9]+)-([0-9]+)/([0-9]+|\\*)")
     }
 }
+
+internal fun isStrongDownloadValidator(value: String): Boolean =
+    value.length in 3..512 && value.first() == '"' && value.last() == '"' &&
+        value.substring(1, value.lastIndex).all { it == '!' || it in '#'..'~' }
 
 internal class DownloadRedirect(val location: String) : IOException()

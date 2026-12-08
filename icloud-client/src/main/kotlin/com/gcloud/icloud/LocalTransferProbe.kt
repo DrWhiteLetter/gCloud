@@ -18,7 +18,7 @@ class LocalTransferProbe {
         progress: (TransferProgress) -> Unit = {},
     ) {
         val request = Request.Builder().url("http://127.0.0.1:8765/${scenario.path}").build()
-        transfer.download(request, destination, range, progress)
+        transfer.download(request, destination, range, progress = progress)
     }
 
     suspend fun downloadReference(destination: OutputStream, scenario: Scenario) {

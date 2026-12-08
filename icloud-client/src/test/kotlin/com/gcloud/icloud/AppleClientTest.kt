@@ -138,6 +138,91 @@ class AppleClientTest {
     }
 
     @Test
+    fun `resume validates the CDN representation and the drive revision`(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val client = server.signedInClient()
+            val item = DriveItem("FILE::com.apple.CloudDocs::doc", "test", 6, false, revision = "drive-rev")
+            val validator = "\"content-v1\""
+            fun link() = MockResponse().setBody("""{"data_token":{"url":"${server.url("/asset")}"}}""")
+            fun listing(revision: String = "drive-rev") = MockResponse().setBody(
+                """[{"status":"OK","items":[{"name":"test","type":"FILE","drivewsid":"${item.id}","size":6,"etag":"$revision"}]}]""",
+            )
+            server.enqueue(link())
+            server.enqueue(MockResponse().setHeader("ETag", validator).setBody("abcdef")
+                .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+            val assembled = ByteArrayOutputStream()
+            var savedValidator: String? = null
+            assertFailsWith<IOException> {
+                client.downloadResumable(item, ROOT_ID, assembled, null, { savedValidator = it }) {}
+            }
+            assertEquals(validator, savedValidator)
+            assertEquals("abc", assembled.toString())
+            repeat(2) { server.takeRequest() }
+
+            val resume = DownloadResume(3, validator)
+            server.enqueue(listing())
+            server.enqueue(link())
+            server.enqueue(MockResponse().setResponseCode(206).setHeader("ETag", validator)
+                .setHeader("Content-Range", "bytes 3-5/6").setBody("def"))
+            server.enqueue(listing())
+            client.downloadResumable(item, ROOT_ID, assembled, resume, {}) {}
+            assertEquals("abcdef", assembled.toString())
+            val requests = List(4) { server.takeRequest() }
+            assertEquals(listOf("/drive/retrieveItemDetailsInFolders",
+                "/docs/ws/com.apple.CloudDocs/download/by_id", "/asset",
+                "/drive/retrieveItemDetailsInFolders"), requests.map { it.requestUrl?.encodedPath })
+            assertEquals("bytes=3-5", requests[2].getHeader("Range"))
+            assertEquals(validator, requests[2].getHeader("If-Range"))
+
+            server.enqueue(listing())
+            server.enqueue(link())
+            server.enqueue(MockResponse().setResponseCode(206).setHeader("ETag", validator)
+                .setHeader("Content-Range", "bytes 3-5/6").setBody("def"))
+            server.enqueue(listing("changed"))
+            assertFailsWith<DriveConflict> {
+                client.downloadResumable(item, ROOT_ID, ByteArrayOutputStream(), resume, {}) {}
+            }
+
+            server.enqueue(listing("changed"))
+            val untouched = ByteArrayOutputStream()
+            assertFailsWith<DriveConflict> {
+                client.downloadResumable(item, ROOT_ID, untouched, resume, {}) {}
+            }
+            assertEquals(0, untouched.size())
+        }
+    }
+
+    @Test
+    fun `unconfirmed range never writes to the existing download`(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val transfer = HttpTransfer(OkHttpClient())
+            val request = Request.Builder().url(server.url("/asset")).build()
+            val validator = "\"content-v1\""
+            fun partial(range: String, etag: String) = MockResponse().setResponseCode(206)
+                .setHeader("Content-Range", range).setHeader("ETag", etag).setBody("def")
+            for (response in listOf(
+                MockResponse().setBody("abcdef"),
+                MockResponse().setResponseCode(416),
+                partial("bytes 3-5/6", "\"different\""),
+                partial("bytes 3-5/6", "W/$validator"),
+                partial("bytes 3-5/7", validator),
+                partial("bytes 2-4/6", validator),
+            )) {
+                server.enqueue(response)
+                val destination = ByteArrayOutputStream()
+                assertFailsWith<DownloadResumeRejected> {
+                    transfer.download(request, destination, ByteRange(3, 5),
+                        HttpTransfer.Validation(6, validator) { error("Range is unconfirmed") }) {}
+                }
+                assertEquals(0, destination.size())
+            }
+            server.enqueue(MockResponse().setHeader("ETag", "W/$validator").setBody("abcdef"))
+            transfer.download(request, ByteArrayOutputStream(), null,
+                HttpTransfer.Validation(6, null) { error("Weak validator is not resumable") }) {}
+        }
+    }
+
+    @Test
     fun `restore checks a stored cookie and maps HTTP 401 to reauthentication`(): Unit = runBlocking {
         MockWebServer().use { server ->
             val store = MemoryStore().apply {

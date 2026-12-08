@@ -439,6 +439,45 @@ class AppleClient internal constructor(
         destination: OutputStream,
         range: ByteRange?,
         progress: (TransferProgress) -> Unit,
+    ) = downloadContent(itemId, destination, range, progress)
+
+    override suspend fun downloadResumable(
+        item: DriveItem,
+        parentId: String?,
+        destination: OutputStream,
+        resume: DownloadResume?,
+        onValidator: (String) -> Unit,
+        progress: (TransferProgress) -> Unit,
+    ) {
+        val revision = item.revision
+        if (resume == null) {
+            val validation = if (!item.isFolder && revision != null && item.size > 0) {
+                HttpTransfer.Validation(item.size, null, onValidator)
+            } else null
+            downloadContent(item.id, destination, null, progress, validation)
+            return
+        }
+        if (item.isFolder || revision == null || resume.offset !in 1 until item.size ||
+            !isStrongDownloadValidator(resume.validator)
+        ) throw DownloadResumeRejected()
+        val before = findItemInParent(item.id, parentId)
+        if (before?.revision != revision || before.size != item.size || before.isFolder) {
+            throw DriveConflict("Die Dateiversion hat sich geändert. Aktualisiere den Ordner und lade die Datei erneut.")
+        }
+        downloadContent(item.id, destination, ByteRange(resume.offset, item.size - 1), progress,
+            HttpTransfer.Validation(item.size, resume.validator, onValidator))
+        val after = findItemInParent(item.id, parentId)
+        if (after?.revision != revision || after.size != item.size || after.isFolder) {
+            throw DriveConflict("Die Dateiversion hat sich geändert. Aktualisiere den Ordner und lade die Datei erneut.")
+        }
+    }
+
+    private suspend fun downloadContent(
+        itemId: String,
+        destination: OutputStream,
+        range: ByteRange?,
+        progress: (TransferProgress) -> Unit,
+        validation: HttpTransfer.Validation? = null,
     ) {
         var url = mutex.withLock {
             val service = ready()
@@ -455,7 +494,7 @@ class AppleClient internal constructor(
         repeat(5) {
             val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
             try {
-                transfer.download(request, destination, range, progress)
+                transfer.download(request, destination, range, validation, progress)
                 return
             } catch (redirect: DownloadRedirect) {
                 val next = url.resolve(redirect.location) ?: throw ProtocolFailure("Ungültige Download-Weiterleitung")
