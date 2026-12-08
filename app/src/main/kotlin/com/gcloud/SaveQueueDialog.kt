@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.gcloud.icloud.DriveItem
 import com.gcloud.saf.PendingWrite
 import com.gcloud.saf.WriteState
 import kotlinx.coroutines.CancellationException
@@ -30,7 +31,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun SaveQueueDialog(close: () -> Unit) {
+internal fun SaveQueueDialog(onCopy: (List<Folder>, DriveItem) -> Unit, close: () -> Unit) {
     val app = LocalContext.current.applicationContext as GCloudApplication
     val queue = app.safWrites
     val scope = rememberCoroutineScope()
@@ -50,8 +51,17 @@ internal fun SaveQueueDialog(close: () -> Unit) {
     }
     val revision by queue.updates.collectAsState()
     var entries by remember(queue) { mutableStateOf<List<PendingWrite>?>(null) }
+    var destinations by remember(queue) { mutableStateOf<Map<String, String>>(emptyMap()) }
     LaunchedEffect(queue, revision) {
-        entries = withContext(Dispatchers.IO) { queue.visible() }
+        val current = withContext(Dispatchers.IO) { queue.visible() }
+        entries = current
+        destinations = if (current.isEmpty()) emptyMap() else withContext(Dispatchers.IO) {
+            try {
+                queue.savedCopies(current)
+            } catch (_: java.io.IOException) {
+                emptyMap()
+            }
+        }
     }
     AlertDialog(
         onDismissRequest = close,
@@ -64,7 +74,26 @@ internal fun SaveQueueDialog(close: () -> Unit) {
                 items(current, key = PendingWrite::id) { entry ->
                     Column(Modifier.padding(vertical = 4.dp)) {
                         Text(entry.name, style = MaterialTheme.typography.titleSmall)
-                        Text(entry.state.label)
+                        Text(if (entry.original != null && entry.state == WriteState.Ready)
+                            "Kopie lokal gesichert · wartet auf Upload" else entry.state.label)
+                        if (entry.original != null && entry.state == WriteState.Done) {
+                            Text(destinations[entry.parent] ?: "Bearbeitete Kopie in iCloud",
+                                style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = {
+                                scope.launch {
+                                    actionError = null
+                                    try {
+                                        val (path, item) = withContext(Dispatchers.IO) { queue.savedCopy(entry.id) }
+                                        close()
+                                        onCopy(path, item)
+                                    } catch (failure: java.io.FileNotFoundException) {
+                                        actionError = failure.message
+                                    } catch (failure: java.io.IOException) {
+                                        actionError = failure.feedback("Kopie anzeigen").message
+                                    }
+                                }
+                            }) { Text("Kopie anzeigen") }
+                        }
                         entry.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         Row {
                             if (entry.state in setOf(WriteState.Failed, WriteState.Uncertain)) {

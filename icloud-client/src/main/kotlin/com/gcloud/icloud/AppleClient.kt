@@ -153,9 +153,13 @@ class AppleClient internal constructor(
         code.fill('\u0000')
     }
 
-    override fun cachedAccountId(): String? = store.load()?.let(::parseSession)?.let { blob ->
+    override fun cachedAccountId(): String? = storedAccount(allowExpired = false)
+
+    override fun offlineAccountId(): String? = storedAccount(allowExpired = true)
+
+    private fun storedAccount(allowExpired: Boolean): String? = store.load()?.let(::parseSession)?.let { blob ->
         blob.optionalString("accountId").takeIf {
-            blob.optionalString("version") == "1" && blob.optionalString("reauth") != "true" &&
+            blob.optionalString("version") == "1" && (allowExpired || blob.optionalString("reauth") != "true") &&
                 it.isNotBlank() && it != "icloud"
         }
     }
@@ -308,6 +312,10 @@ class AppleClient internal constructor(
     override suspend fun trash(parentId: String, item: DriveItem) = mutex.withLock {
         val current = checkedMutation(children(parentId), item)
         mutate("/moveItemsToTrash", mapOf("items" to listOf(mutationItem(current))))
+    }
+
+    override suspend fun isInTrash(itemId: String): Boolean = mutex.withLock {
+        children("FOLDER::com.apple.CloudDocs::TRASH_ROOT").any { it.id == itemId }
     }
 
     override suspend fun uploadNew(
@@ -673,7 +681,8 @@ class AppleClient internal constructor(
         store.save(gson.toJson(mapOf("version" to 1, "cookies" to cookies.snapshot(), "accountId" to accountId)))
 
     private fun expire() {
-        store.save(gson.toJson(mapOf("version" to 1, "reauth" to true)))
+        val accountId = services?.accountId ?: offlineAccountId()
+        store.save(gson.toJson(mapOf("version" to 1, "reauth" to true, "accountId" to accountId)))
         clearMemory()
         reauth = true
     }

@@ -89,8 +89,10 @@ class AppleClientTest {
             assertEquals(SessionState.ReauthenticationRequired, restarted.restore())
             assertFalse(store.blob.orEmpty().contains("mock-value"))
             assertNull(restarted.cachedAccountId())
+            assertEquals("123", restarted.offlineAccountId())
             assertEquals(SessionState.ReauthenticationRequired, server.client(store).restore())
             restarted.logout()
+            assertNull(restarted.offlineAccountId())
             assertNull(store.blob)
         }
     }
@@ -313,6 +315,19 @@ class AppleClientTest {
             assertEquals("/auth/authorize/signin", server.takeRequest().requestUrl?.encodedPath)
             assertEquals("/auth/federate", server.takeRequest().requestUrl?.encodedPath)
             assertNull(server.takeRequest(200, TimeUnit.MILLISECONDS))
+        }
+    }
+
+    @Test
+    fun `trash verification reads the trash and matches exact item identity`(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val client = server.signedInClient()
+            val item = """{"drivewsid":"FILE::com.apple.CloudDocs::original","type":"FILE","name":"Datei","size":12}"""
+            server.enqueue(folderReply(item))
+            assertFalse(client.isInTrash("FILE::com.apple.CloudDocs::different"))
+            assertTrue(server.takeRequest().body.readUtf8().contains("FOLDER::com.apple.CloudDocs::TRASH_ROOT"))
+            server.enqueue(folderReply(item))
+            assertTrue(client.isInTrash("FILE::com.apple.CloudDocs::original"))
         }
     }
 

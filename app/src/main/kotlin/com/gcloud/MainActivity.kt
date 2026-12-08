@@ -143,6 +143,7 @@ private fun GCloudNavigation(
                 if (state.accountBusy) CircularProgressIndicator()
                 state.accountMessage?.let {
                     Text(it, color = MaterialTheme.colorScheme.error)
+                    state.accountDiagnosis?.let { diagnostic -> CopyDiagnosis(diagnostic) }
                     Button(onClick = model::restore, enabled = !state.accountBusy) { Text("Erneut versuchen") }
                     TextButton(onClick = model::logout, enabled = !state.accountBusy) { Text("Lokal abmelden") }
                 }
@@ -151,7 +152,7 @@ private fun GCloudNavigation(
             }
         }
         composable(AccountPage.SignIn.name) {
-            if (state.page == AccountPage.SignIn) SignInScreen(state, model, onPrivacy)
+            if (state.page == AccountPage.SignIn) SignInScreen(state, model, onPrivacy) { showOffline = true }
         }
         composable(AccountPage.Code.name) {
             if (state.page == AccountPage.Code) CodeScreen(state, model, onPrivacy)
@@ -161,7 +162,7 @@ private fun GCloudNavigation(
         }
     }
     if (showOffline) {
-        OfflineDialog(sendFile, locationHint = { id ->
+        OfflineDialog(sendFile, onSignIn = if (state.page != AccountPage.SignIn) model::reauthenticate else null, locationHint = { id ->
             state.items.firstOrNull { it.id == id }?.let(state::offlineLocation)
         }) { showOffline = false }
     }
@@ -185,7 +186,7 @@ private fun AccountCard(title: String, content: @Composable ColumnScope.() -> Un
 }
 
 @Composable
-private fun SignInScreen(state: DriveState, model: DriveViewModel, onPrivacy: () -> Unit) {
+private fun SignInScreen(state: DriveState, model: DriveViewModel, onPrivacy: () -> Unit, onOffline: () -> Unit) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     AccountCard("Mit Apple Account anmelden") {
@@ -212,7 +213,8 @@ private fun SignInScreen(state: DriveState, model: DriveViewModel, onPrivacy: ()
                 password = ""
                 model.login(username, secret)
             },
-        ) { Text("Anmelden") }
+        ) { Text(if (state.accountDiagnosis == null) "Anmelden" else "Erneut anmelden") }
+        TextButton(onClick = onOffline, enabled = !state.accountBusy) { Text("Offline-Dateien") }
         TextButton(onClick = onPrivacy) { Text("Datenschutz") }
     }
 }
@@ -257,7 +259,7 @@ private fun CodeScreen(state: DriveState, model: DriveViewModel, onPrivacy: () -
             }) { Text("Code bestätigen") }
         }
         AccountStatus(state)
-        TextButton(onClick = model::logout, enabled = !state.accountBusy) { Text("Anmeldung abbrechen") }
+        TextButton(onClick = model::cancelSignIn) { Text("Anmeldung abbrechen") }
         TextButton(onClick = onPrivacy) { Text("Datenschutz") }
     }
 }
@@ -279,5 +281,6 @@ private fun PrivacyDialog(onDismiss: () -> Unit) {
 @Composable
 private fun AccountStatus(state: DriveState) {
     state.accountMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    state.accountDiagnosis?.let { CopyDiagnosis(it) }
     if (state.accountBusy) CircularProgressIndicator()
 }

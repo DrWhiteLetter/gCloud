@@ -4,7 +4,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.AtomicFile
-import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -19,7 +18,6 @@ import com.gcloud.icloud.DriveConflict
 import com.gcloud.icloud.DriveItem
 import com.gcloud.icloud.ProtocolFailure
 import com.gcloud.icloud.ReauthenticationRequired
-import com.gcloud.icloud.ServiceUnavailable
 import com.gcloud.icloud.WebAccessRequired
 import com.gcloud.saf.digestKey
 import java.io.File
@@ -37,7 +35,12 @@ import org.json.JSONException
 import org.json.JSONObject
 
 internal enum class OfflineStatus(val label: String) {
-    Queued("Wartet auf Verbindung oder wird geprüft"),
+    Queued("Wartet auf Verbindung"),
+    Checking("iCloud-Dateiversion wird geprüft"),
+    Downloading("Wird heruntergeladen"),
+    AwaitingLogin("Wartet auf erneute iCloud-Anmeldung"),
+    Canceled("Abgebrochen"),
+    CheckFailed("Versionsprüfung fehlgeschlagen"),
     Ready("Offline verfügbar"),
     Changed("Neue Version in iCloud"),
     Missing("Datei in iCloud nicht verfügbar"),
@@ -55,6 +58,7 @@ internal data class OfflineEntry(
     val targetRevision: String? = null,
     val request: String? = null,
     val detail: String? = null,
+    val diagnostic: String? = null,
 )
 
 internal data class OfflineShelf(
@@ -74,13 +78,18 @@ internal class OfflineFiles(private val app: GCloudApplication) {
     private val changes = MutableStateFlow(0L)
     val updates = changes.asStateFlow()
     private var initialized = false
+    private val active = mutableMapOf<String, OfflineStatus>()
 
     @Synchronized
     fun shelf(): OfflineShelf {
         val account = localAccount() ?: return OfflineShelf()
         return try {
             val entries = readEntries(account)
-            OfflineShelf(entries.sortedBy(OfflineEntry::name), entries.sumOf { it.copy?.size ?: 0 })
+            val display = entries.map { entry ->
+                val running = active[entry.request]
+                if (running == null) entry else entry.copy(status = running, detail = null, diagnostic = null)
+            }
+            OfflineShelf(display.sortedBy(OfflineEntry::name), entries.sumOf { it.copy?.size ?: 0 })
         } catch (_: IOException) {
             OfflineShelf(message = "Die Offline-Dateien konnten nicht gelesen werden.")
         }
@@ -127,6 +136,23 @@ internal class OfflineFiles(private val app: GCloudApplication) {
     }
 
     @Synchronized
+    fun cancel(itemId: String) {
+        val account = requireAccount()
+        val entries = readEntries(account)
+        val entry = entries.firstOrNull { it.itemId == itemId } ?: return
+        val id = entry.request ?: return
+        replace(account, entries, entry.copy(status = OfflineStatus.Canceled, request = null,
+            detail = null, diagnostic = null))
+        WorkManager.getInstance(app).cancelUniqueWork(workName(id))
+    }
+
+    @Synchronized
+    private fun showWork(id: String, status: OfflineStatus?) {
+        if (status == null) active.remove(id) else active[id] = status
+        changes.value++
+    }
+
+    @Synchronized
     fun open(itemId: String): LocalDownload {
         val account = requireAccount()
         val copy = readEntries(account).firstOrNull { it.itemId == itemId }?.copy
@@ -169,6 +195,7 @@ internal class OfflineFiles(private val app: GCloudApplication) {
     @Synchronized
     fun schedulePending() {
         val account = localAccount() ?: return
+        if (app.backend.account.cachedAccountId()?.let(::digestKey) != account) return
         try {
             val entries = readEntries(account)
             entries.mapNotNull(OfflineEntry::request).forEach { schedule(account, it) }
@@ -181,6 +208,7 @@ internal class OfflineFiles(private val app: GCloudApplication) {
     suspend fun perform(account: String, id: String, attempt: Int): Boolean = transfers.withLock {
         val entry = request(account, id) ?: return@withLock false
         var step = "Sitzung prüfen"
+        showWork(id, OfflineStatus.Checking)
         try {
             app.saf.read(null) { root ->
                 if (app.saf.index.account(root) != account || request(account, id) == null) return@read
@@ -200,6 +228,7 @@ internal class OfflineFiles(private val app: GCloudApplication) {
                         val stage = createStage(latest.size)
                         try {
                             step = "iCloud-Datei herunterladen und prüfen"
+                            showWork(id, OfflineStatus.Downloading)
                             writeOfflineSnapshot(drive, latest, stage, entry.location)
                             step = "Offline-Kopie speichern"
                             commit(account, id, latest, stage)
@@ -217,19 +246,30 @@ internal class OfflineFiles(private val app: GCloudApplication) {
         } catch (failure: CancellationException) {
             throw failure
         } catch (failure: IOException) {
-            val canRetry = failure !is ProtocolFailure && failure !is ReauthenticationRequired &&
-                failure !is WebAccessRequired && failure !is FileNotFoundException && failure !is OfflineSpaceException
-            if (canRetry && attempt < 3) return@withLock true
-            val detail = when (failure) {
-                is OfflineSpaceException -> failure.message
-                is ReauthenticationRequired, is WebAccessRequired -> "Prüfe deine iCloud-Anmeldung."
-                is ProtocolFailure, is ServiceUnavailable -> "$step · ${failure.message}"
-                else -> "Fehler beim Schritt „$step“ (${failure.javaClass.simpleName})."
+            val auth = failure is ReauthenticationRequired || failure is WebAccessRequired ||
+                failure is FileNotFoundException && step == "Sitzung prüfen"
+            if (auth) {
+                val feedback = if (failure is FileNotFoundException) ReauthenticationRequired().feedback("Offline-Datei", step)
+                    else failure.feedback("Offline-Datei", step)
+                awaitLogin(account, id, feedback)
+                return@withLock false
             }
-            Log.w("gCloudSupport", "Offline-Datei · $step · ${failure.javaClass.simpleName}")
-            finish(account, id, OfflineStatus.Failed, entry.targetRevision, detail)
+            val canRetry = failure !is ProtocolFailure && failure !is FileNotFoundException && failure !is OfflineSpaceException
+            if (canRetry && attempt < 3) return@withLock true
+            val feedback = failure.feedback("Offline-Datei", step)
+            val status = if (step == "iCloud-Dateiversion prüfen") OfflineStatus.CheckFailed else OfflineStatus.Failed
+            finish(account, id, status, entry.targetRevision, feedback.message, feedback.diagnostic)
             false
+        } finally {
+            showWork(id, null)
         }
+    }
+
+    @Synchronized
+    private fun awaitLogin(account: String, id: String, feedback: OperationFeedback) {
+        val entry = request(account, id) ?: return
+        replace(account, readEntries(account), entry.copy(status = OfflineStatus.AwaitingLogin,
+            detail = feedback.message, diagnostic = feedback.diagnostic))
     }
 
     private fun revisionChanged(account: String, id: String, latest: DriveItem?) {
@@ -245,9 +285,12 @@ internal class OfflineFiles(private val app: GCloudApplication) {
         if (account == localAccount()) readEntries(account).firstOrNull { it.request == id } else null
 
     @Synchronized
-    private fun finish(account: String, id: String, status: OfflineStatus, revision: String? = null, detail: String? = null) {
+    private fun finish(
+        account: String, id: String, status: OfflineStatus, revision: String? = null,
+        detail: String? = null, diagnostic: String? = null,
+    ) {
         val entry = request(account, id) ?: return
-        replace(account, readEntries(account), entry.copy(status = status, request = null, targetRevision = revision, detail = detail))
+        replace(account, readEntries(account), entry.copy(status = status, request = null, targetRevision = revision, detail = detail, diagnostic = diagnostic))
     }
 
     @Synchronized
@@ -293,7 +336,7 @@ internal class OfflineFiles(private val app: GCloudApplication) {
     }
 
     private fun queued(entry: OfflineEntry, revision: String?) =
-        entry.copy(status = OfflineStatus.Queued, targetRevision = revision, request = UUID.randomUUID().toString(), detail = null)
+        entry.copy(status = OfflineStatus.Queued, targetRevision = revision, request = UUID.randomUUID().toString(), detail = null, diagnostic = null)
 
     private fun replace(account: String, entries: List<OfflineEntry>, entry: OfflineEntry) {
         save(account, entries.filterNot { it.itemId == entry.itemId } + entry)
@@ -323,7 +366,7 @@ internal class OfflineFiles(private val app: GCloudApplication) {
     }
 
     private fun localAccount(): String? = try {
-        app.backend.account.cachedAccountId()?.let(::digestKey)
+        app.backend.account.offlineAccountId()?.let(::digestKey)
     } catch (_: UnreadableSessionException) {
         null
     }
@@ -394,12 +437,12 @@ internal class OfflineFiles(private val app: GCloudApplication) {
     }
 }
 
-private class OfflineSpaceException : IOException("Das Offline-Limit von 1 GiB oder der freie Gerätespeicher ist erreicht.")
+internal class OfflineSpaceException : IOException("Das Offline-Limit von 1 GiB oder der freie Gerätespeicher ist erreicht.")
 
 private fun OfflineEntry.toJson(): JSONObject = JSONObject()
     .put("item", itemId).put("name", name).put("status", status.name)
     .put("parent", location.parentId).put("path", location.path)
-    .put("revision", targetRevision).put("request", request).put("detail", detail)
+    .put("revision", targetRevision).put("request", request).put("detail", detail).put("diagnostic", diagnostic)
     .put("copy", copy?.let {
         JSONObject().put("key", it.key).put("name", it.name).put("revision", it.revision).put("size", it.size)
     })
@@ -415,6 +458,7 @@ private fun JSONObject.toEntry() = OfflineEntry(
     targetRevision = optString("revision").takeIf(String::isNotEmpty),
     request = optString("request").takeIf(String::isNotEmpty),
     detail = optString("detail").takeIf(String::isNotEmpty),
+    diagnostic = optString("diagnostic").takeIf(String::isNotEmpty),
     copy = optJSONObject("copy")?.let {
         OfflineCopy(UUID.fromString(it.getString("key")).toString(), it.getString("name"), it.getString("revision"), it.getLong("size"))
     },

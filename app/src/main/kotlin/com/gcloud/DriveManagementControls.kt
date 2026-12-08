@@ -38,6 +38,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -186,6 +189,14 @@ internal fun UploadPanel(state: UploadState, cancel: () -> Unit) {
 }
 
 @Composable
+internal fun OperationPanel(operation: String) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(operation, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
 internal fun PreviewDialog(state: PreviewState, close: () -> Unit, download: () -> Unit) {
     AlertDialog(
         onDismissRequest = close,
@@ -208,22 +219,30 @@ internal fun PreviewDialog(state: PreviewState, close: () -> Unit, download: () 
 }
 
 @Composable
-internal fun ChangeDialog(report: ChangeReport, close: () -> Unit, onImport: (() -> Unit)? = null) {
+internal fun ChangeDialog(
+    report: ChangeReport, close: () -> Unit, onImport: (() -> Unit)? = null, onCheck: (() -> Unit)? = null,
+) {
     AlertDialog(
         onDismissRequest = close,
         title = { Text(report.summary) },
         text = {
-            if (report.failures.isNotEmpty()) Column(
+            Column(
                 Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                report.confirmed.forEach { Text("$it · bestätigt") }
                 report.failures.forEach { Text(it) }
+                report.pending.forEach { Text("${it.name} · Ergebnis unklar") }
+                report.diagnostic?.let { CopyDiagnosis(it) }
             }
         },
         confirmButton = {
-            if (onImport == null) TextButton(onClick = close) { Text("Schließen") }
-            else TextButton(onClick = onImport) { Text("Datei auswählen") }
+            when {
+                onCheck != null -> TextButton(onClick = onCheck) { Text("Status prüfen") }
+                onImport != null -> TextButton(onClick = onImport) { Text("Datei auswählen") }
+                else -> TextButton(onClick = close) { Text(if (report.requiresLogin) "Erneut anmelden" else "Schließen") }
+            }
         },
-        dismissButton = { if (onImport != null) TextButton(onClick = close) { Text("Schließen") } },
+        dismissButton = { if (onCheck != null || onImport != null) TextButton(onClick = close) { Text("Schließen") } },
     )
 }

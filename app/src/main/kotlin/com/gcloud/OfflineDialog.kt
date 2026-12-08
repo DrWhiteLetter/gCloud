@@ -29,6 +29,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun OfflineDialog(
     sendFile: (LocalDownload, Boolean) -> String?,
+    onSignIn: (() -> Unit)?,
     locationHint: (String) -> OfflineLocation?,
     close: () -> Unit,
 ) {
@@ -72,6 +73,7 @@ internal fun OfflineDialog(
                         Text(entry.name, style = MaterialTheme.typography.titleSmall)
                         Text(entry.status.label)
                         entry.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        entry.diagnostic?.let { CopyDiagnosis(it) }
                         if (entry.copy != null) {
                             TextButton(onClick = {
                                 action {
@@ -82,8 +84,17 @@ internal fun OfflineDialog(
                         }
                         val retryLabel = when (entry.status) {
                             OfflineStatus.Changed -> "Neue Version speichern"
-                            OfflineStatus.Failed, OfflineStatus.Missing -> "Erneut versuchen"
+                            OfflineStatus.CheckFailed, OfflineStatus.Missing -> "Version erneut prüfen"
+                            OfflineStatus.Failed, OfflineStatus.Canceled -> "Erneut versuchen"
                             else -> null
+                        }
+                        if (entry.status == OfflineStatus.AwaitingLogin && onSignIn != null) {
+                            TextButton(onClick = onSignIn) { Text("Erneut anmelden") }
+                        }
+                        if (entry.request != null) {
+                            TextButton(onClick = { action { withContext(Dispatchers.IO) { offline.cancel(entry.itemId) } } }) {
+                                Text("Auftrag abbrechen")
+                            }
                         }
                         if (retryLabel != null) {
                             val location = locationHint(entry.itemId)

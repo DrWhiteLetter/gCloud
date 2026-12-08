@@ -203,6 +203,7 @@ internal fun DriveScreen(
                     }
                 }
                 state.upload?.let { UploadPanel(it, model::cancelUpload) }
+                if (state.upload == null) state.operation?.let { OperationPanel(it) }
                 state.transfer?.let { DownloadPanel(it, model, sendFile, busy) }
             }
             if (showDetails) {
@@ -262,9 +263,9 @@ internal fun DriveScreen(
         ChangeDialog(it, model::dismissChange, onImport = if (it.offerImport && state.canManage) ({
             model.dismissChange()
             openPicker()
-        }) else null)
+        }) else null, onCheck = if (it.pending.isNotEmpty() && !it.requiresLogin) model::checkWriteStatus else null)
     }
-    if (saveQueue) SaveQueueDialog { saveQueue = false }
+    if (saveQueue) SaveQueueDialog(model::showSavedCopy) { saveQueue = false }
     if (confirmLogout) AlertDialog(
         onDismissRequest = { confirmLogout = false },
         title = { Text("Lokal abmelden?") },
@@ -656,6 +657,7 @@ private fun DownloadPanel(
                 val file = transfer.file
                 val message = launchError ?: transfer.message ?: "Download abgeschlossen"
                 Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                transfer.diagnostic?.let { CopyDiagnosis(it) }
                 Row {
                     if (file != null) {
                         TextButton(enabled = !busy, onClick = { launchError = sendFile(file, false) }) { Text("Öffnen") }

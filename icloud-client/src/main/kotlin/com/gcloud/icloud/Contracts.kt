@@ -9,6 +9,7 @@ import java.util.Locale
 
 interface AccountSession {
     fun cachedAccountId(): String? = null
+    fun offlineAccountId(): String? = cachedAccountId()
     suspend fun login(username: String, password: CharArray): TwoFactorChallenge?
     suspend fun requestCode(phoneNumberId: String? = null)
     suspend fun verifyCode(code: CharArray): SessionState
@@ -59,6 +60,7 @@ interface DriveGateway {
     suspend fun rename(parentId: String, item: DriveItem, name: String)
     suspend fun move(parentId: String, item: DriveItem, targetPath: List<String>)
     suspend fun trash(parentId: String, item: DriveItem)
+    suspend fun isInTrash(itemId: String): Boolean = false
 }
 
 // Prefer the folder listing for known locations. The iCloud single-item response is less consistent.

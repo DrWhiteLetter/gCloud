@@ -1,5 +1,7 @@
 package com.gcloud.saf
 
+import com.gcloud.Folder
+
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.storage.StorageManager
@@ -65,6 +67,48 @@ internal class SafWrites(private val app: GCloudApplication) {
         throw failure
     } catch (_: IOException) {
         emptyList()
+    }
+
+    suspend fun savedCopies(entries: List<PendingWrite>): Map<String, String> = app.saf.read(null) { root ->
+        val account = app.saf.index.account(root)
+        val parents = entries.filter { it.account == account && it.original != null && it.state == WriteState.Done }
+            .map { it.parent }.distinct()
+        val folders = mutableMapOf<String, List<DriveItem>>()
+        val labels = mutableMapOf<String, String>()
+        for (parent in parents) {
+            val path = try {
+                verifiedPath(root, parent, folders)
+            } catch (_: IOException) {
+                null
+            }
+            if (path != null) labels[parent] = path.joinToString(" / ", transform = Folder::name)
+        }
+        labels
+    }
+
+    suspend fun savedCopy(id: String): Pair<List<Folder>, DriveItem> = app.saf.read(null) { root ->
+        val entry = journal.get(id)?.takeIf { it.account == app.saf.index.account(root) && it.state == WriteState.Done }
+            ?: throw FileNotFoundException("Dieser Speicherauftrag gehört nicht zur aktuellen Sitzung.")
+        val folders = mutableMapOf<String, List<DriveItem>>()
+        val path = verifiedPath(root, entry.parent, folders)
+        val item = drive.listFolder(entry.parent).singleOrNull { it.id == entry.remote && !it.isFolder }
+            ?: throw FileNotFoundException("Die Kopie ist im bestätigten Zielordner nicht mehr verfügbar.")
+        path to item
+    }
+
+    private suspend fun verifiedPath(
+        root: String,
+        parent: String,
+        folders: MutableMap<String, List<DriveItem>>,
+    ): List<Folder> {
+        val ids = app.saf.index.folderPath(root, parent)
+            ?: throw FileNotFoundException("Der bisherige Zielordner ist nicht mehr erreichbar.")
+        return listOf(Folder(com.gcloud.icloud.ROOT_ID, "iCloud Drive")) + ids.zipWithNext().map { (ancestor, child) ->
+            val item = folders.getOrPut(ancestor) { drive.listFolder(ancestor) }
+                .singleOrNull { it.id == child && it.isFolder }
+                ?: throw FileNotFoundException("Der bisherige Zielordner ist nicht mehr erreichbar.")
+            Folder(item.id, item.name, item.manageable)
+        }
     }
 
     @Synchronized

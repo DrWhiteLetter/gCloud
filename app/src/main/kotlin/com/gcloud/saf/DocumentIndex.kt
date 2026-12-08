@@ -83,6 +83,18 @@ internal class DocumentIndex(context: Context) : SQLiteOpenHelper(
     }
 
     @Synchronized
+    fun folderPath(root: String, remote: String): List<String>? {
+        requireRoot(root)
+        val children = linkedSetOf<String>()
+        var current = remote
+        while (current != ROOT_ID) {
+            if (!children.add(current)) return null
+            current = byRemote(current)?.parent ?: return null
+        }
+        return listOf(ROOT_ID) + children.toList().asReversed()
+    }
+
+    @Synchronized
     fun move(remote: String, parent: String) = updateParent(remote, parent)
 
     @Synchronized

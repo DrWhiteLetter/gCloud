@@ -23,6 +23,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -41,6 +42,7 @@ internal data class DriveState(
     val page: AccountPage = AccountPage.Checking,
     val accountBusy: Boolean = false,
     val accountMessage: String? = null,
+    val accountDiagnosis: String? = null,
     val challenge: TwoFactorChallenge? = null,
     val codeDestination: String? = null,
     val path: List<Folder> = rootPath,
@@ -58,6 +60,7 @@ internal data class DriveState(
     val search: String = "",
     val move: PendingMove? = null,
     val managementBusy: Boolean = false,
+    val operation: String? = null,
     val upload: UploadState? = null,
     val change: ChangeReport? = null,
     val preview: PreviewState? = null,
@@ -79,6 +82,9 @@ internal data class ChangeReport(
     val failures: List<String> = emptyList(),
     val requiresLogin: Boolean = false,
     val offerImport: Boolean = false,
+    val pending: List<WriteCheck> = emptyList(),
+    val confirmed: List<String> = emptyList(),
+    val diagnostic: String? = null,
 )
 internal data class UploadState(val name: String, val phase: String, val progress: TransferProgress = TransferProgress(0, null))
 internal data class PreviewState(val item: DriveItem, val file: FilePreview? = null, val error: String? = null)
@@ -92,6 +98,7 @@ internal data class DownloadState(
     val message: String? = null,
     val canResume: Boolean = false,
     val restarted: Boolean = false,
+    val diagnostic: String? = null,
 )
 
 internal class DriveViewModel(application: Application) : AndroidViewModel(application) {
@@ -108,6 +115,8 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
             ?: Appearance.System,
     ))
     val state = mutable.asStateFlow()
+    private var accountJob: Job? = null
+    private var cancelSignInJob: Job? = null
     private var listJob: Job? = null
     private var downloadJob: Job? = null
     private var managementJob: Job? = null
@@ -127,7 +136,7 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun restore() = accountAction {
+    fun restore() = accountAction("Sitzung wiederherstellen") {
         try {
             val session = withContext(Dispatchers.IO) {
                 app.downloads.prune()
@@ -144,9 +153,10 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
         } catch (failure: Exception) {
             if (failure is CancellationException) throw failure
             val reauth = failure is ReauthenticationRequired || failure is UnreadableSessionException
+            val feedback = failure.feedback("Sitzung wiederherstellen")
             mutable.update {
                 it.copy(page = if (reauth) AccountPage.SignIn else AccountPage.Checking,
-                    accountMessage = if (reauth) "Bitte melde dich erneut an." else failure.description())
+                    accountMessage = feedback.message, accountDiagnosis = feedback.diagnostic)
             }
         }
     }
@@ -156,7 +166,7 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
             password.fill('\u0000')
             return
         }
-        accountAction {
+        accountAction("Anmelden") {
             try {
                 val challenge = withContext(Dispatchers.IO) {
                     app.downloads.clear()
@@ -170,7 +180,7 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun requestCode(id: String?, destination: String) = accountAction {
+    fun requestCode(id: String?, destination: String) = accountAction("Bestätigungscode anfordern") {
         withContext(Dispatchers.IO) { account.requestCode(id) }
         mutable.update { it.copy(codeDestination = destination) }
     }
@@ -180,7 +190,7 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
             code.fill('\u0000')
             return
         }
-        accountAction {
+        accountAction("Bestätigungscode prüfen") {
             try {
                 applySession(withContext(Dispatchers.IO) { account.verifyCode(code) })
             } finally {
@@ -189,7 +199,7 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun logout() = accountAction {
+    fun logout() = accountAction("Lokal abmelden") {
         stopDriveWork()
         withContext(Dispatchers.IO) {
             app.saf.changeAccount {
@@ -202,19 +212,29 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
         showSignIn()
     }
 
-    private fun accountAction(action: suspend () -> Unit) {
+    fun cancelSignIn() {
+        if (state.value.page != AccountPage.Code || cancelSignInJob?.isActive == true) return
+        val previous = accountJob
+        cancelSignInJob = viewModelScope.launch {
+            previous?.cancelAndJoin()
+            if (state.value.page == AccountPage.Code) accountAction("Anmeldung abbrechen") {
+                withContext(Dispatchers.IO) { app.saf.changeAccount { account.logout() } }
+                showSignIn("Anmeldung abgebrochen. Du kannst dich erneut anmelden.")
+            }
+        }
+    }
+
+    private fun accountAction(operation: String = "iCloud-Sitzung", action: suspend () -> Unit) {
         if (state.value.accountBusy) return
-        mutable.update { it.copy(accountBusy = true, accountMessage = null) }
-        viewModelScope.launch {
+        mutable.update { it.copy(accountBusy = true, accountMessage = null, accountDiagnosis = null) }
+        accountJob = viewModelScope.launch {
             try {
                 action()
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
-                if (failure is ReauthenticationRequired) {
-                    showSignIn("Bitte melde dich erneut an.")
-                } else {
-                    mutable.update { it.copy(accountMessage = failure.description()) }
-                }
+                val feedback = failure.feedback(operation)
+                if (failure is ReauthenticationRequired) showSignIn(feedback.message)
+                mutable.update { it.copy(accountMessage = feedback.message, accountDiagnosis = feedback.diagnostic) }
             } finally {
                 mutable.update { it.copy(accountBusy = false) }
             }
@@ -231,11 +251,11 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
 
     private fun showSignIn(message: String? = null) {
         mutable.update {
-            it.copy(page = AccountPage.SignIn, accountMessage = message, challenge = null,
+            it.copy(page = AccountPage.SignIn, accountMessage = message, accountDiagnosis = null, challenge = null,
                 codeDestination = null, path = rootPath, items = emptyList(), loading = false,
                 folderError = null, accessBlocked = false, selected = null, transfer = null,
                 selection = emptySet(), search = "", move = null, managementBusy = false,
-                upload = null, change = null, preview = null)
+                upload = null, operation = null, change = null, preview = null)
         }
     }
 
@@ -257,6 +277,8 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
             withContext(Dispatchers.IO) { app.downloads.clear() }
         }
     }
+
+    fun reauthenticate() = expired()
 
     private suspend fun stopDriveWork() {
         folderRequest++
@@ -301,7 +323,14 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    private fun load(path: List<Folder>) {
+    fun showSavedCopy(path: List<Folder>, item: DriveItem) {
+        if (state.value.page == AccountPage.Drive && !state.value.accountBusy && !state.value.managementBusy) {
+            mutable.update { it.copy(search = "", move = null) }
+            load(path, select = item.id)
+        }
+    }
+
+    private fun load(path: List<Folder>, select: String? = null) {
         val request = ++folderRequest
         listJob?.cancel()
         previewJob?.cancel()
@@ -312,7 +341,10 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
         listJob = viewModelScope.launch {
             try {
                 val items = withContext(Dispatchers.IO) { drive.listFolder(path.last().id) }
-                if (request == folderRequest) mutable.update { it.copy(items = items.distinctBy(DriveItem::id), loading = false) }
+                if (request == folderRequest) mutable.update {
+                    it.copy(items = items.distinctBy(DriveItem::id), loading = false,
+                        selected = items.firstOrNull { item -> item.id == select })
+                }
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
                 if (request != folderRequest) return@launch
@@ -347,34 +379,54 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
 
     fun createFolder(name: String) {
         val parent = state.value.path.last().id
-        manage {
-            val result = drive.createFolder(parent, name)
-            app.saf.changed(parent)
-            when (result) {
-                FolderCreation.Confirmed -> ChangeReport("Ordner erstellt.")
-                FolderCreation.VisibleAfterUnconfirmedResponse -> {
-                    Log.w("gCloudSupport", "Ordner anlegen: Ordner nach unklarer Antwort sichtbar")
-                    ChangeReport("Ordner ist vorhanden.", listOf("gCloud hat die Ordnerliste nach einer unklaren iCloud-Antwort geprüft."))
-                }
+        val operation = "Ordner anlegen"
+        manage(operation) {
+            var creation: FolderCreation? = null
+            val check = WriteCheck(name) {
+                val visible = drive.listFolder(parent).any { it.isFolder && it.name == name }
+                if (visible) app.saf.changed(parent)
+                visible
             }
+            val result = performWrite(operation, check) {
+                creation = drive.createFolder(parent, name)
+                app.saf.changed(parent)
+            }
+            val title = if (creation == FolderCreation.Confirmed) "Ordner erstellt" else "Ordner ist vorhanden"
+            writeReport(title, listOf(result))
         }
     }
 
     fun rename(item: DriveItem, name: String) {
         val parent = state.value.path.last().id
-        manage {
-            drive.rename(parent, item, name)
-            app.saf.changed(parent, item.id)
-            ChangeReport("Umbenannt.")
+        val operation = "Umbenennen"
+        manage(operation) {
+            val check = WriteCheck(name) {
+                val visible = drive.listFolder(parent).any { it.id == item.id && it.name == name }
+                if (visible) app.saf.changed(parent, item.id)
+                visible
+            }
+            val result = performWrite(operation, check) {
+                drive.rename(parent, item, name)
+                app.saf.changed(parent, item.id)
+            }
+            writeReport("Umbenannt", listOf(result))
         }
     }
 
     fun trash(items: List<DriveItem>) {
         val parent = state.value.path.last().id
-        manage {
-            changeItems(items, "In den Papierkorb gelegt") {
-                drive.trash(parent, it)
-                app.saf.changed(parent, it.id)
+        val operation = "In den Papierkorb legen"
+        manage(operation) {
+            changeItems(items, operation, "In den Papierkorb gelegt") { item ->
+                val check = WriteCheck(item.name) {
+                    val confirmed = drive.isInTrash(item.id)
+                    if (confirmed) app.saf.changed(parent, item.id)
+                    confirmed
+                }
+                performWrite(operation, check) {
+                    drive.trash(parent, item)
+                    app.saf.changed(parent, item.id)
+                }
             }
         }
     }
@@ -394,54 +446,86 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
         val target = current.path.map(Folder::id)
         if (move.items.any { it.id in target }) return
         cancelMove()
-        manage {
+        val operation = "Verschieben"
+        manage(operation) {
             val source = move.source.last().id
-            changeItems(move.items, "Verschoben") {
-                drive.move(source, it, target)
-                app.saf.moved(it.id, source, target.last())
+            val destination = target.last()
+            changeItems(move.items, operation, "Verschoben") { item ->
+                val check = WriteCheck(item.name) {
+                    val visible = drive.listFolder(destination).any { it.id == item.id }
+                    if (visible) app.saf.moved(item.id, source, destination)
+                    visible
+                }
+                performWrite(operation, check) {
+                    drive.move(source, item, target)
+                    app.saf.moved(item.id, source, destination)
+                }
             }
         }
     }
 
     fun importFile(destination: String, uri: Uri) {
         if (state.value.path.last().id != destination || state.value.move != null) return
-        manage(uploading = true) { ChangeReport("${uploadFile(destination, uri)} wurde hochgeladen.") }
+        manage("Datei importieren", uploading = true) {
+            writeReport("Hochgeladen", listOf(uploadFile(destination, uri)))
+        }
     }
 
     fun importDrop(destination: String, uris: List<Uri>): Job? {
         val current = state.value
         if (current.path.last().id != destination || current.move != null || uris.isEmpty()) return null
-        return manage(uploading = true) {
-            var completed = 0
+        return manage("Dateien importieren", uploading = true) {
+            val results = mutableListOf<WriteResult>()
             var missingAccess = false
+            var diagnostic: String? = null
             val failures = mutableListOf<String>()
             for ((index, uri) in uris.withIndex()) {
                 try {
-                    uploadFile(destination, uri)
-                    completed++
-                } catch (_: SecurityException) {
-                    missingAccess = true
-                    failures += "Datei ${index + 1} konnte nicht gelesen werden."
+                    results += uploadFile(destination, uri)
                 } catch (failure: Exception) {
-                    if (failure is CancellationException || failure is ReauthenticationRequired) throw failure
-                    failures += "Datei ${index + 1} · ${failure.description()}"
+                    if (failure is CancellationException) throw failure
+                    val feedback = failure.feedback("Dateien importieren")
+                    diagnostic = feedback.diagnostic
+                    if (failure is SecurityException) missingAccess = true
+                    failures += "Datei ${index + 1} · ${feedback.message}"
+                    if (failure is ReauthenticationRequired) {
+                        return@manage writeReport("Hochgeladen", results, failures, uris.size,
+                            requiresLogin = true, diagnostic = diagnostic)
+                    }
                 }
             }
-            ChangeReport("$completed von ${uris.size} Dateien hochgeladen.", failures, offerImport = missingAccess)
+            writeReport("Hochgeladen", results, failures, uris.size, diagnostic = diagnostic)
+                .copy(offerImport = missingAccess)
         }
     }
 
-    private suspend fun uploadFile(destination: String, uri: Uri): String {
+    private suspend fun uploadFile(destination: String, uri: Uri): WriteResult {
         val source = staging.inspect(uri)
         mutable.update { it.copy(upload = UploadState(source.name, "Datei vorbereiten")) }
         val file = staging.stage(source) { progress -> updateUpload("Datei vorbereiten", progress) }
         try {
             updateUpload("Hochladen", TransferProgress(0, file.length()))
-            drive.uploadNew(destination, source.name, file, source.type) { progress ->
-                updateUpload(if (progress.bytes == progress.total) "Upload wird bestätigt" else "Hochladen", progress)
+            var remoteId: String? = null
+            val size = file.length()
+            val check = WriteCheck(source.name) {
+                val id = remoteId
+                val visible = id != null && drive.listFolder(destination).any { it.id == id && it.size == size }
+                if (visible) app.saf.changed(destination)
+                visible
             }
-            app.saf.changed(destination)
-            return source.name
+            try {
+                return performWrite("Datei importieren", check) {
+                    drive.uploadNew(destination, source.name, file, source.type, beforeCommit = { remoteId = it }) { progress ->
+                        updateUpload(if (progress.bytes == progress.total) "Upload wird bestätigt" else "Hochladen", progress)
+                    }
+                    app.saf.changed(destination)
+                }
+            } catch (failure: CancellationException) {
+                if (remoteId != null && !state.value.accountBusy) {
+                    mutable.update { it.copy(change = ChangeReport("Upload unterbrochen", pending = listOf(check))) }
+                }
+                throw failure
+            }
         } finally {
             file.delete()
         }
@@ -461,10 +545,33 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
         if (requiresLogin) expired()
     }
 
-    private fun manage(uploading: Boolean = false, action: suspend () -> ChangeReport): Job? {
+    fun checkWriteStatus() {
+        val report = state.value.change ?: return
+        if (report.pending.isEmpty()) return
+        manage("Status prüfen", allowOutsideFolder = true) {
+            val confirmed = mutableListOf<String>()
+            val pending = report.pending.filter { check ->
+                if (check.confirmed()) {
+                    confirmed += check.name
+                    false
+                } else true
+            }
+            report.copy(summary = if (pending.isEmpty()) "Status bestätigt" else "Status weiterhin unklar",
+                pending = pending, confirmed = report.confirmed + confirmed)
+        }
+    }
+
+    private fun manage(
+        operation: String,
+        uploading: Boolean = false,
+        allowOutsideFolder: Boolean = false,
+        action: suspend () -> ChangeReport,
+    ): Job? {
         val current = state.value
-        if (!current.canManage || current.page != AccountPage.Drive || managementJob?.isCompleted == false) return null
-        mutable.update { it.copy(managementBusy = true, selected = null, selection = emptySet(), change = null) }
+        if (current.page != AccountPage.Drive || current.accountBusy || current.managementBusy ||
+            !allowOutsideFolder && !current.canManage || managementJob?.isCompleted == false
+        ) return null
+        mutable.update { it.copy(managementBusy = true, operation = operation, selected = null, selection = emptySet(), change = null) }
         managementJob = viewModelScope.launch {
             try {
                 val report = withContext(Dispatchers.IO) { action() }
@@ -473,15 +580,21 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
                 when (failure) {
                     is CancellationException -> {
                         if (uploading && !state.value.accountBusy) mutable.update {
-                            it.copy(change = ChangeReport("Upload abgebrochen. Prüfe den Ordner. Ein neuer Versuch beginnt von vorn."))
+                            it.copy(change = it.change ?: ChangeReport("Upload abgebrochen. Ein neuer Versuch beginnt von vorn."))
                         }
                         throw failure
                     }
                     is ReauthenticationRequired -> expired()
-                    else -> mutable.update { it.copy(change = ChangeReport("Änderung fehlgeschlagen", listOf(failure.description()))) }
+                    else -> {
+                        val feedback = failure.feedback(operation, state.value.upload?.phase ?: operation)
+                        mutable.update {
+                            it.copy(change = ChangeReport("Vorgang fehlgeschlagen", listOf(feedback.message),
+                                diagnostic = feedback.diagnostic))
+                        }
+                    }
                 }
             } finally {
-                mutable.update { it.copy(managementBusy = false, upload = null) }
+                mutable.update { it.copy(managementBusy = false, operation = null, upload = null) }
                 val latest = state.value
                 if (!latest.accountBusy && latest.page == AccountPage.Drive && latest.change?.requiresLogin != true) {
                     load(latest.path)
@@ -491,23 +604,51 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
         return managementJob
     }
 
-    private suspend fun changeItems(items: List<DriveItem>, title: String, action: suspend (DriveItem) -> Unit): ChangeReport {
+    private suspend fun changeItems(
+        items: List<DriveItem>,
+        operation: String,
+        title: String,
+        action: suspend (DriveItem) -> WriteResult,
+    ): ChangeReport {
         val failures = mutableListOf<String>()
-        var completed = 0
-        for (item in items) {
+        val results = mutableListOf<WriteResult>()
+        var diagnostic: String? = null
+        for ((index, item) in items.withIndex()) {
             try {
-                action(item)
-                completed++
+                mutable.update { it.copy(operation = "$operation · ${index + 1} von ${items.size}") }
+                results += action(item)
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
-                failures += "${item.name}: ${failure.description()}"
+                val feedback = failure.feedback(operation)
+                diagnostic = feedback.diagnostic
+                failures += "${item.name}: ${feedback.message}"
                 if (failure is ReauthenticationRequired) {
-                    failures += "Weitere Einträge wurden übersprungen. Melde dich erneut an."
-                    return ChangeReport("$title: $completed von ${items.size}", failures, requiresLogin = true)
+                    failures += items.drop(index + 1).map { "${it.name}: übersprungen" }
+                    return writeReport(title, results, failures, items.size, requiresLogin = true, diagnostic = diagnostic)
                 }
             }
         }
-        return ChangeReport("$title: $completed von ${items.size}", failures)
+        return writeReport(title, results, failures, items.size, diagnostic = diagnostic)
+    }
+
+    private fun writeReport(
+        title: String,
+        results: List<WriteResult>,
+        failures: List<String> = emptyList(),
+        total: Int = results.size,
+        requiresLogin: Boolean = false,
+        diagnostic: String? = null,
+    ): ChangeReport {
+        val confirmed = results.filterIsInstance<WriteResult.Confirmed>().map { it.name }
+        val uncertain = results.filterIsInstance<WriteResult.Uncertain>()
+        val summary = when {
+            total > 1 -> "$title: ${confirmed.size} von $total"
+            confirmed.isNotEmpty() -> "$title."
+            uncertain.isNotEmpty() -> "Ergebnis unklar"
+            else -> "Vorgang fehlgeschlagen"
+        }
+        return ChangeReport(summary, failures, requiresLogin, pending = uncertain.map { it.check },
+            confirmed = confirmed, diagnostic = diagnostic ?: uncertain.firstOrNull()?.feedback?.diagnostic)
     }
 
     fun preview(item: DriveItem) {
@@ -567,7 +708,10 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
         if (item.isFolder || state.value.accountBusy || state.value.managementBusy || state.value.page != AccountPage.Drive ||
             downloadJob?.isCompleted == false
         ) return
-        mutable.update { it.copy(transfer = DownloadState(item, parentId)) }
+        mutable.update { current ->
+            val restarting = current.transfer?.let { it.item.id == item.id && !it.active && it.file == null && !it.canResume } == true
+            current.copy(transfer = DownloadState(item, parentId, restarted = restarting))
+        }
         downloadJob = viewModelScope.launch {
             var accountId: String? = null
             try {
@@ -595,18 +739,21 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
                     is ReauthenticationRequired -> expired()
                     else -> {
                         val canResume = withContext(Dispatchers.IO) { app.downloads.canResume(item, accountId) }
-                        finishTransfer(message = failure.description(), canResume = canResume)
+                        val feedback = failure.feedback("Download", "Datei herunterladen")
+                        finishTransfer(message = feedback.message, canResume = canResume, diagnostic = feedback.diagnostic)
                     }
                 }
             }
         }
     }
 
-    private fun finishTransfer(file: LocalDownload? = null, message: String? = null, canResume: Boolean = false) {
+    private fun finishTransfer(
+        file: LocalDownload? = null, message: String? = null, canResume: Boolean = false, diagnostic: String? = null,
+    ) {
         mutable.update {
             val transfer = it.transfer
             it.copy(transfer = transfer?.copy(active = false, file = file, message = message,
-                canResume = canResume))
+                canResume = canResume, diagnostic = diagnostic))
         }
     }
 

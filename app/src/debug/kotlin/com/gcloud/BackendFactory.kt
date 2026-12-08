@@ -28,6 +28,7 @@ internal fun createBackend(app: GCloudApplication): Backend {
     val rootsUri = DocumentsContract.buildRootsUri(ProbeDocumentsProvider.AUTHORITY)
     val account = object : AccountSession by fake {
         override fun cachedAccountId(): String? = "test-account".takeIf { store.load() == DEMO_SESSION }
+        override fun offlineAccountId(): String? = cachedAccountId()
 
         override suspend fun verifyCode(code: CharArray): SessionState =
             fake.verifyCode(code).also {
