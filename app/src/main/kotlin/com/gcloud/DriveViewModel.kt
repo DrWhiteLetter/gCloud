@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.gcloud.icloud.DriveItem
@@ -60,11 +61,14 @@ internal data class DriveState(
     val search: String = "",
     val move: PendingMove? = null,
     val managementBusy: Boolean = false,
+    val importBusy: Boolean = false,
+    val sharedImport: List<Uri> = emptyList(),
     val operation: String? = null,
     val upload: UploadState? = null,
     val change: ChangeReport? = null,
     val preview: PreviewState? = null,
 ) {
+    val navigationBlocked get() = accountBusy || managementBusy && !importBusy
     val canManage get() = !accountBusy && !managementBusy && !loading && folderError == null && path.last().manageable
 }
 
@@ -254,7 +258,7 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
             it.copy(page = AccountPage.SignIn, accountMessage = message, accountDiagnosis = null, challenge = null,
                 codeDestination = null, path = rootPath, items = emptyList(), loading = false,
                 folderError = null, accessBlocked = false, selected = null, transfer = null,
-                selection = emptySet(), search = "", move = null, managementBusy = false,
+                selection = emptySet(), search = "", move = null, managementBusy = false, importBusy = false,
                 upload = null, operation = null, change = null, preview = null)
         }
     }
@@ -290,29 +294,35 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
 
     fun pick(item: DriveItem) {
         val current = state.value
-        if (current.accountBusy || current.managementBusy || current.page != AccountPage.Drive) return
+        if (current.navigationBlocked || current.page != AccountPage.Drive) return
         if (current.selection.isNotEmpty()) toggleSelection(item)
         else if (item.isFolder) load(current.path + Folder(item.id, item.name, item.manageable))
         else if (current.move != null) return
         else mutable.update { it.copy(selected = item) }
     }
 
+    fun openFolder(item: DriveItem) {
+        val current = state.value
+        if (!item.isFolder || current.navigationBlocked || current.page != AccountPage.Drive) return
+        load(current.path + Folder(item.id, item.name, item.manageable))
+    }
+
     fun dismissSelection() = mutable.update { it.copy(selected = null) }
 
     fun navigateTo(index: Int) {
         val current = state.value
-        if (!current.accountBusy && !current.managementBusy && index in current.path.indices) load(current.path.take(index + 1))
+        if (!current.navigationBlocked && index in current.path.indices) load(current.path.take(index + 1))
     }
 
     fun refresh() {
         val current = state.value
-        if (current.accountBusy || current.managementBusy) return
+        if (current.navigationBlocked) return
         if (!current.accessBlocked) {
             load(current.path)
             return
         }
-        accountAction {
-            when (withContext(Dispatchers.IO) { account.restore() }) {
+        accountAction("iCloud-Freigabe prüfen") {
+            when (withContext(Dispatchers.IO) { account.requestDriveAccess() }) {
                 is SessionState.Restored -> load(current.path)
                 else -> {
                     stopDriveWork()
@@ -431,6 +441,23 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    suspend fun trashEntries(): List<DriveItem> = withContext(Dispatchers.IO) { drive.listTrash() }
+
+    fun restoreTrashEntry(item: DriveItem) {
+        manage("Wiederherstellen", allowOutsideFolder = true) {
+            try {
+                drive.restoreFromTrash(item)
+                app.saf.changed(ROOT_ID, item.id)
+                ChangeReport("Wiederhergestellt.", confirmed = listOf(item.name))
+            } catch (failure: UnconfirmedChange) {
+                val feedback = failure.feedback("Wiederherstellen")
+                ChangeReport("Wiederherstellung unklar", listOf(
+                    "Prüfe den Papierkorb und den ursprünglichen Ordner, bevor du es erneut versuchst.",
+                ), diagnostic = feedback.diagnostic)
+            }
+        }
+    }
+
     fun beginMove(items: List<DriveItem>) {
         val current = state.value
         if (!current.canManage || items.isEmpty()) return
@@ -464,9 +491,21 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    fun receiveSharedFiles(files: List<Uri>) {
+        if (files.isEmpty()) return
+        mutable.update { it.copy(sharedImport = files) }
+    }
+
+    fun cancelSharedImport() = mutable.update { it.copy(sharedImport = emptyList()) }
+
+    fun confirmSharedImport() {
+        val current = state.value
+        if (importDrop(current.path.last().id, current.sharedImport) != null) cancelSharedImport()
+    }
+
     fun importFile(destination: String, uri: Uri) {
         if (state.value.path.last().id != destination || state.value.move != null) return
-        manage("Datei importieren", uploading = true) {
+        manage("Datei importieren", uploading = true, refreshFolder = destination) {
             writeReport("Hochgeladen", listOf(uploadFile(destination, uri)))
         }
     }
@@ -474,7 +513,7 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
     fun importDrop(destination: String, uris: List<Uri>): Job? {
         val current = state.value
         if (current.path.last().id != destination || current.move != null || uris.isEmpty()) return null
-        return manage("Dateien importieren", uploading = true) {
+        return manage("Dateien importieren", uploading = true, refreshFolder = destination) {
             val results = mutableListOf<WriteResult>()
             var missingAccess = false
             var diagnostic: String? = null
@@ -565,13 +604,14 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
         operation: String,
         uploading: Boolean = false,
         allowOutsideFolder: Boolean = false,
+        refreshFolder: String? = null,
         action: suspend () -> ChangeReport,
     ): Job? {
         val current = state.value
         if (current.page != AccountPage.Drive || current.accountBusy || current.managementBusy ||
             !allowOutsideFolder && !current.canManage || managementJob?.isCompleted == false
         ) return null
-        mutable.update { it.copy(managementBusy = true, operation = operation, selected = null, selection = emptySet(), change = null) }
+        mutable.update { it.copy(managementBusy = true, importBusy = uploading, operation = operation, selected = null, selection = emptySet(), change = null) }
         managementJob = viewModelScope.launch {
             try {
                 val report = withContext(Dispatchers.IO) { action() }
@@ -594,9 +634,11 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
                     }
                 }
             } finally {
-                mutable.update { it.copy(managementBusy = false, operation = null, upload = null) }
+                mutable.update { it.copy(managementBusy = false, importBusy = false, operation = null, upload = null) }
                 val latest = state.value
-                if (!latest.accountBusy && latest.page == AccountPage.Drive && latest.change?.requiresLogin != true) {
+                if (!latest.accountBusy && latest.page == AccountPage.Drive && latest.change?.requiresLogin != true &&
+                    (refreshFolder == null || refreshFolder == latest.path.last().id)
+                ) {
                     load(latest.path)
                 }
             }
@@ -676,17 +718,20 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun setGrid(value: Boolean) {
-        preferences.edit().putBoolean("grid", value).apply()
+        preferences.edit { putBoolean("grid", value) }
         mutable.update { it.copy(grid = value) }
     }
 
     fun sortBy(order: SortOrder, descending: Boolean = state.value.descending) {
-        preferences.edit().putString("sort", order.name).putBoolean("descending", descending).apply()
+        preferences.edit {
+            putString("sort", order.name)
+            putBoolean("descending", descending)
+        }
         mutable.update { it.copy(sort = order, descending = descending) }
     }
 
     fun setAppearance(value: Appearance) {
-        preferences.edit().putString("appearance", value.name).apply()
+        preferences.edit { putString("appearance", value.name) }
         mutable.update { it.copy(appearance = value) }
     }
 
@@ -705,7 +750,7 @@ internal class DriveViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun startDownload(item: DriveItem, parentId: String = state.value.path.last().id) {
-        if (item.isFolder || state.value.accountBusy || state.value.managementBusy || state.value.page != AccountPage.Drive ||
+        if (item.isFolder || state.value.navigationBlocked || state.value.page != AccountPage.Drive ||
             downloadJob?.isCompleted == false
         ) return
         mutable.update { current ->

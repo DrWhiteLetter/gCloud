@@ -1,5 +1,6 @@
 package com.gcloud
 
+import androidx.compose.ui.res.stringResource
 import android.view.KeyEvent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -97,17 +98,17 @@ internal fun EntryMenuItems(
     closeMenu: () -> Unit,
 ) {
     if (item.isFolder) {
-        DropdownMenuItem(text = { Text("Öffnen") }, onClick = {
+        DropdownMenuItem(text = { Text(stringResource(R.string.open_file)) }, onClick = {
             closeMenu()
             model.clearSelection()
             model.pick(item)
         })
     } else {
         if (previewKind(item) != null) {
-            DropdownMenuItem(text = { Text("Vorschau") }, onClick = { closeMenu(); model.preview(item) })
+            DropdownMenuItem(text = { Text(stringResource(R.string.preview_file)) }, onClick = { closeMenu(); model.preview(item) })
         }
         DropdownMenuItem(
-            text = { Text("Herunterladen") },
+            text = { Text(stringResource(R.string.download_file)) },
             enabled = state.transfer?.active != true,
             onClick = { closeMenu(); model.startDownload(item) },
         )
@@ -118,10 +119,10 @@ internal fun EntryMenuItems(
     if (item.manageable && state.canManage) {
         DropdownMenuItem(text = { Text("Umbenennen") }, onClick = { closeMenu(); onRename() })
         DropdownMenuItem(
-            text = { Text("Verschieben") },
+            text = { Text(stringResource(R.string.move_entry)) },
             onClick = { closeMenu(); model.beginMove(listOf(item)) },
         )
-        DropdownMenuItem(text = { Text("In den Papierkorb") }, onClick = { closeMenu(); onTrash() })
+        DropdownMenuItem(text = { Text(stringResource(R.string.trash_entry)) }, onClick = { closeMenu(); onTrash() })
         val selected = item.id in state.selection
         DropdownMenuItem(
             text = { Text(if (selected) "Auswahl für Eintrag aufheben" else "Auswählen") },
@@ -152,7 +153,7 @@ internal fun NameDialog(request: NameRequest, onDismiss: () -> Unit, onConfirm: 
                 Text(if (request.item == null) "Erstellen" else "Speichern")
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel_action)) } },
     )
 }
 
@@ -167,8 +168,8 @@ internal fun TrashDialog(items: List<DriveItem>, onDismiss: () -> Unit, confirm:
                 else "${items.size} ausgewählte Einträge in den Papierkorb verschieben?",
             )
         },
-        confirmButton = { Button(onClick = confirm) { Text("In den Papierkorb") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+        confirmButton = { Button(onClick = confirm) { Text(stringResource(R.string.trash_entry)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel_action)) } },
     )
 }
 
@@ -177,7 +178,7 @@ internal fun UploadPanel(state: UploadState, cancel: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${state.phase} · ${state.name}", Modifier.weight(1f), maxLines = 2)
-            TextButton(onClick = cancel) { Text("Abbrechen") }
+            TextButton(onClick = cancel) { Text(stringResource(R.string.cancel_action)) }
         }
         val total = state.progress.total?.takeIf { it > 0 }
         if (total == null) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -213,8 +214,8 @@ internal fun PreviewDialog(state: PreviewState, close: () -> Unit, download: () 
                     ?: CircularProgressIndicator()
             }
         },
-        confirmButton = { TextButton(onClick = close) { Text("Schließen") } },
-        dismissButton = { TextButton(onClick = download) { Text("Herunterladen") } },
+        confirmButton = { TextButton(onClick = close) { Text(stringResource(R.string.close_action)) } },
+        dismissButton = { TextButton(onClick = download) { Text(stringResource(R.string.download_file)) } },
     )
 }
 
@@ -239,10 +240,10 @@ internal fun ChangeDialog(
         confirmButton = {
             when {
                 onCheck != null -> TextButton(onClick = onCheck) { Text("Status prüfen") }
-                onImport != null -> TextButton(onClick = onImport) { Text("Datei auswählen") }
+                onImport != null -> TextButton(onClick = onImport) { Text(stringResource(R.string.select_file)) }
                 else -> TextButton(onClick = close) { Text(if (report.requiresLogin) "Erneut anmelden" else "Schließen") }
             }
         },
-        dismissButton = { if (onCheck != null || onImport != null) TextButton(onClick = close) { Text("Schließen") } },
+        dismissButton = { if (onCheck != null || onImport != null) TextButton(onClick = close) { Text(stringResource(R.string.close_action)) } },
     )
 }

@@ -50,7 +50,7 @@ internal class SafWrites(private val app: GCloudApplication) {
             it.extension == "stage" && journal.get(it.nameWithoutExtension)?.state.let { state ->
                 state == null || state == WriteState.Done
             }
-        }.forEach { it.delete() }
+        }.forEach(stage::delete)
     }
 
     fun lookup(root: String, documentId: String): PendingWrite? =
@@ -172,6 +172,7 @@ internal class SafWrites(private val app: GCloudApplication) {
     }
 
     private suspend fun fillCopy(item: DriveItem, file: File, refresh: suspend () -> DriveItem?) {
+        stage.truncate(file)
         stage.checkGrowth(file, item.size.coerceAtLeast(0))
         val job = currentCoroutineContext()
         var bytes = 0L
@@ -219,14 +220,14 @@ internal class SafWrites(private val app: GCloudApplication) {
         val entry = journal.get(id)?.takeIf { it.account == app.saf.index.account(root) } ?: return@read
         synchronized(this) {
             val current = journal.get(id)
-            if (current?.state in setOf(WriteState.Draft, WriteState.Interrupted, WriteState.Failed)) remove(entry)
+            if (current?.state in setOf(WriteState.Draft, WriteState.Interrupted, WriteState.Failed, WriteState.Uncertain)) remove(entry)
         }
         changed(entry)
     }
 
     private fun remove(entry: PendingWrite) {
         journal.delete(entry.id)
-        stage.file(entry.id).delete()
+        stage.delete(stage.file(entry.id))
     }
 
     suspend fun perform(id: String, attempt: Int): UploadOutcome {
@@ -237,6 +238,8 @@ internal class SafWrites(private val app: GCloudApplication) {
                 if (entry.state == WriteState.Uncertain) {
                     val confirmed = drive.listFolder(entry.parent).any { it.id == entry.remote && it.size == entry.size }
                     if (confirmed) done(entry, WriteState.Uncertain)
+                    else recordWorkerIssue(entry, WriteState.Uncertain,
+                        "Die reservierte Kopie ist im Zielordner noch nicht bestätigt. Gleiche erneut ab oder verwirf nur die lokale Kopie.")
                     return@read UploadOutcome.Finished
                 }
                 if (journal.get(id)?.state == WriteState.Writing) return@read UploadOutcome.Retry
@@ -246,11 +249,22 @@ internal class SafWrites(private val app: GCloudApplication) {
         } catch (failure: CancellationException) {
             throw failure
         } catch (_: FileNotFoundException) {
-            // Keep the journal intact for the next sign-in.
+            recordWorkerIssue(entry, entry.state, "Melde dich in gCloud erneut an. Die lokale Kopie bleibt gespeichert.")
             UploadOutcome.Finished
         } catch (_: IOException) {
-            if (attempt < 4) UploadOutcome.Retry else UploadOutcome.Finished
+            if (attempt < 4) return UploadOutcome.Retry
+            val uncertain = entry.state == WriteState.Uncertain
+            recordWorkerIssue(entry, if (uncertain) WriteState.Uncertain else WriteState.Failed,
+                if (uncertain) "Der iCloud-Status konnte nicht geprüft werden. Gleiche erneut ab."
+                else "Der Upload konnte nicht gestartet werden. Versuche es erneut.")
+            UploadOutcome.Finished
         }
+    }
+
+    private fun recordWorkerIssue(entry: PendingWrite, state: WriteState, detail: String) {
+        if (entry.state in setOf(WriteState.Ready, WriteState.Uncertain) &&
+            journal.transition(entry.id, setOf(entry.state), state, detail = detail)
+        ) changed(entry)
     }
 
     private suspend fun upload(entry: PendingWrite, attempt: Int): UploadOutcome {
@@ -293,7 +307,7 @@ internal class SafWrites(private val app: GCloudApplication) {
 
     private fun done(entry: PendingWrite, from: WriteState) {
         if (journal.transition(entry.id, setOf(from), WriteState.Done)) {
-            stage.file(entry.id).delete()
+            stage.delete(stage.file(entry.id))
             savedParents.tryEmit(entry.parent)
         }
         changed(entry)

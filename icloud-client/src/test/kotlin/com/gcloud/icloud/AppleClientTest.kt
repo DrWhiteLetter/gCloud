@@ -12,6 +12,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -113,6 +115,26 @@ class AppleClientTest {
             val requests = List(9) { requireNotNull(server.takeRequest(1, TimeUnit.SECONDS)) }
             assertEquals(listOf("PUT", "POST"), requests.subList(5, 7).map { it.method })
             assertTrue(requests.subList(5, 7).all { it.path == "/auth/verify/trusteddevice/securitycode" })
+        }
+    }
+
+    @Test
+    fun `invalid device code retains status and leaves the challenge available`(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val client = server.client(MemoryStore())
+            server.enqueueSignIn("""{"noTrustedDevices":false}""")
+            server.enqueue(MockResponse().setResponseCode(204))
+            client.login("test@example.invalid", "synthetic".toCharArray())
+            client.requestCode()
+            server.enqueue(MockResponse().setResponseCode(400)
+                .setBody("""{"serviceErrors":[{"code":"-21669"}]}"""))
+            val failure = assertFailsWith<ProtocolFailure> { client.verifyCode("123456".toCharArray()) }
+            assertEquals(400, failure.httpStatus)
+            assertTrue(failure.message.orEmpty().contains("Bestätigungscode ist ungültig"))
+            server.enqueue(MockResponse().setResponseCode(204).setHeader("X-Apple-Session-Token", "fixture"))
+            server.enqueue(MockResponse().setResponseCode(204))
+            server.enqueue(server.account())
+            assertIs<SessionState.Restored>(client.verifyCode("123457".toCharArray()))
         }
     }
 
@@ -405,6 +427,19 @@ class AppleClientTest {
     }
 
     @Test
+    fun `single large folder response preserves all known ids`(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val client = server.signedInClient()
+            val expected = List(12_000) { "FILE::com.apple.CloudDocs::entry-$it" }
+            server.enqueue(folderReply(expected.joinToString(",") { id ->
+                """{"drivewsid":"$id","type":"FILE","name":"Datei","size":1}"""
+            }))
+            assertEquals(expected, client.listRoot().map(DriveItem::id))
+            assertEquals("/drive/retrieveItemDetailsInFolders", server.takeRequest().requestUrl?.encodedPath)
+        }
+    }
+
+    @Test
     fun `upload commits fresh document only and does not retry unknown outcome`(): Unit = runBlocking {
         MockWebServer().use { server ->
             val client = server.signedInClient()
@@ -437,6 +472,80 @@ class AppleClientTest {
             } finally {
                 file.delete()
             }
+        }
+    }
+
+    @Test
+    fun `upload permits listing during CDN transfer and cannot commit after logout`(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val client = server.signedInClient()
+            val source = kotlin.io.path.createTempFile().toFile()
+            try {
+                server.enqueue(folderReply())
+                server.enqueue(MockResponse().setBody("""[{"url":"${server.url("/upload-target")}","document_id":"new-doc"}]"""))
+                server.enqueue(MockResponse().setBody("""{"singleFile":{"receipt":"receipt","size":0}}""")
+                    .setBodyDelay(2_500, TimeUnit.MILLISECONDS))
+                server.enqueue(folderReply("""{"drivewsid":"folder","type":"FOLDER","name":"Parallel"}"""))
+                val upload = async(Dispatchers.IO) {
+                    assertFailsWith<ReauthenticationRequired> {
+                        client.uploadNew(ROOT_ID, "Import.txt", source, null) {}
+                    }
+                }
+                repeat(3) { requireNotNull(server.takeRequest(2, TimeUnit.SECONDS)) }
+                assertEquals("Parallel", withTimeout(1_500) { client.listRoot().single().name })
+                client.logout()
+                withTimeout(5_000) { upload.await() }
+                assertEquals("/drive/retrieveItemDetailsInFolders", server.takeRequest().requestUrl?.encodedPath)
+                assertNull(server.takeRequest(200, TimeUnit.MILLISECONDS))
+            } finally {
+                source.delete()
+            }
+        }
+    }
+
+    @Test
+    fun `restore from trash sends the checked id and revision`(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val client = server.signedInClient()
+            val id = "FILE::com.apple.CloudDocs::deleted"
+            val listing = folderReply("""{"drivewsid":"$id","type":"FILE","etag":"trash-rev","name":"Datei","size":1}""")
+            server.enqueue(listing)
+            val item = client.listTrash().single()
+            server.takeRequest()
+            server.enqueue(listing)
+            server.enqueue(MockResponse().setBody("""{"items":[{"status":"OK"}]}"""))
+            client.restoreFromTrash(item)
+            server.takeRequest()
+            val restore = server.takeRequest()
+            assertEquals("/drive/putBackItemsFromTrash", restore.requestUrl?.encodedPath)
+            val body = restore.body.readUtf8()
+            assertTrue(body.contains(id))
+            assertTrue(body.contains("trash-rev"))
+        }
+    }
+
+    @Test
+    fun `drive access requests PCS only on demand and requires matching service cookie`(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val store = MemoryStore().apply { blob = """{"version":1,"cookies":[]}""" }
+            val client = server.client(store)
+            server.enqueue(server.account(needsPcs = true))
+            server.enqueue(MockResponse().setBody("""{"status":"success"}"""))
+            assertFailsWith<WebAccessRequired> { client.requestDriveAccess() }
+            assertEquals("/setup/validate", server.takeRequest().requestUrl?.encodedPath)
+            assertEquals("/setup/requestPCS", server.takeRequest().requestUrl?.encodedPath)
+
+            server.enqueue(server.account(needsPcs = true))
+            server.enqueue(MockResponse().setBody("""{"status":"success"}""")
+                .setHeader("Set-Cookie", "X-APPLE-WEBAUTH-PCS-Documents=fixture; Path=/"))
+            assertIs<SessionState.Restored>(client.requestDriveAccess())
+            server.takeRequest()
+            val request = server.takeRequest()
+            assertEquals("/setup/requestPCS", request.requestUrl?.encodedPath)
+            assertTrue(request.body.readUtf8().contains("iclouddrive"))
+            server.enqueue(folderReply())
+            assertTrue(client.listRoot().isEmpty())
+            assertEquals("/drive/retrieveItemDetailsInFolders", server.takeRequest().requestUrl?.encodedPath)
         }
     }
 

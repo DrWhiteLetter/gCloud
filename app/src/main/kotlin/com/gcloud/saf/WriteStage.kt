@@ -19,6 +19,28 @@ internal class WriteStage(private val directory: File, private val storage: Stor
     private val proxyHandler by lazy { handler("gCloud write I/O") }
     private val closeHandler by lazy { handler("gCloud write close") }
     private val handles = mutableMapOf<String, Writer>()
+    private var usedBytes: Long? = null
+
+    private fun usage(): Long = usedBytes ?: directory.listFiles().orEmpty().filter(File::isFile).sumOf(File::length)
+        .also { usedBytes = it }
+
+    private inline fun <T> accountForSize(file: File, action: () -> T): T {
+        val used = usage()
+        val before = file.length()
+        return try {
+            action()
+        } finally {
+            usedBytes = used + file.length() - before
+        }
+    }
+
+    fun delete(file: File) = synchronized(lock) {
+        accountForSize(file) { file.delete() }
+    }
+
+    fun truncate(file: File) = synchronized(lock) {
+        accountForSize(file) { RandomAccessFile(file, "rw").use { it.setLength(0) } }
+    }
 
     fun file(id: String): File {
         if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) throw IOException("Arbeitsordner fehlt.")
@@ -31,7 +53,7 @@ internal class WriteStage(private val directory: File, private val storage: Stor
             if (handles.containsKey(id)) throw IOException("Die Datei ist bereits zum Schreiben geöffnet.")
             val backing = RandomAccessFile(file, "rw")
             try {
-                if (truncate) backing.setLength(0)
+                if (truncate) accountForSize(file) { backing.setLength(0) }
                 Writer(file, backing, truncate).also { handles[id] = it }
             } catch (failure: Exception) {
                 backing.close()
@@ -65,12 +87,12 @@ internal class WriteStage(private val directory: File, private val storage: Stor
 
     fun appendCopyBytes(file: File, resultingSize: Long, write: () -> Unit) = synchronized(lock) {
         checkGrowth(file, resultingSize)
-        write()
+        accountForSize(file, write)
     }
 
     fun checkGrowth(file: File, size: Long) = synchronized(lock) {
         val growth = (size - file.length()).coerceAtLeast(0)
-        val used = directory.listFiles().orEmpty().filter(File::isFile).sumOf(File::length)
+        val used = usage()
         if (size > FILE_LIMIT || used + growth > TOTAL_LIMIT ||
             growth > 0 && StatFs(directory.path).availableBytes - RESERVE < growth
         ) throw NoStageSpace()
@@ -95,7 +117,7 @@ internal class WriteStage(private val directory: File, private val storage: Stor
             if (offset < 0 || size < 0 || offset > FILE_LIMIT - size) throw NoStageSpace()
             checkGrowth(path, offset + size)
             file.seek(offset)
-            file.write(data, 0, size)
+            accountForSize(path) { file.write(data, 0, size) }
             changed = changed || size != 0
             size
         }

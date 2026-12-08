@@ -1,5 +1,6 @@
 package com.gcloud
 
+import androidx.compose.ui.res.stringResource
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -55,7 +56,7 @@ internal fun OfflineDialog(
     LaunchedEffect(revision) { shelf = withContext(Dispatchers.IO) { offline.shelf() } }
     AlertDialog(
         onDismissRequest = close,
-        title = { Text("Offline-Dateien") },
+        title = { Text(stringResource(R.string.offline_files)) },
         text = {
             LazyColumn(Modifier.heightIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
@@ -89,7 +90,7 @@ internal fun OfflineDialog(
                             else -> null
                         }
                         if (entry.status == OfflineStatus.AwaitingLogin && onSignIn != null) {
-                            TextButton(onClick = onSignIn) { Text("Erneut anmelden") }
+                            TextButton(onClick = onSignIn) { Text(stringResource(R.string.sign_in_again)) }
                         }
                         if (entry.request != null) {
                             TextButton(onClick = { action { withContext(Dispatchers.IO) { offline.cancel(entry.itemId) } } }) {
@@ -109,7 +110,7 @@ internal fun OfflineDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = close) { Text("Schließen") } },
+        confirmButton = { TextButton(onClick = close) { Text(stringResource(R.string.close_action)) } },
         dismissButton = {
             if (shelf?.entries?.any { it.copy != null && it.request == null } == true) {
                 TextButton(onClick = { action { withContext(Dispatchers.IO) { offline.checkAll() } } }) {
@@ -129,7 +130,7 @@ internal fun OfflineDialog(
                     action { withContext(Dispatchers.IO) { offline.remove(entry.itemId) } }
                 }) { Text("Entfernen") }
             },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text("Abbrechen") } },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text(stringResource(R.string.cancel_action)) } },
         )
     }
 }

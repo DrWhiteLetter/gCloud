@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="search_folder">In diesem Ordner suchen</string>
+    <string name="clear_search">Suche leeren</string>
+    <string name="save_offline">Offline speichern</string>
+    <string name="rename_action">Umbenennen</string>
+    <string name="cancel_action">Abbrechen</string>
+    <string name="import_here">Hierher importieren</string>
+    <plurals name="shared_files">
+        <item quantity="one">%d geteilte Datei. Wähle einen Zielordner.</item>
+        <item quantity="other">%d geteilte Dateien. Wähle einen Zielordner.</item>
+    </plurals>
+    <string name="trash_title">Papierkorb</string>
+    <string name="trash_empty">Der Papierkorb ist leer.</string>
+    <string name="restore_item">Wiederherstellen</string>
+    <string name="restore_item_question">„%1$s“ am ursprünglichen Speicherort wiederherstellen?</string>
+    <string name="close_action">Schließen</string>
+    <string name="restore_session">Sitzung wiederherstellen</string>
+    <string name="try_again">Erneut versuchen</string>
+    <string name="sign_out">Lokal abmelden</string>
+    <string name="offline_files">Offline-Dateien</string>
+    <string name="privacy">Datenschutz</string>
+    <string name="sign_in_title">Mit Apple Account anmelden</string>
+    <string name="apple_account">Apple Account</string>
+    <string name="password">Passwort</string>
+    <string name="sign_in">Anmelden</string>
+    <string name="sign_in_again">Erneut anmelden</string>
+    <string name="demo_sign_in">Demo mit Testdaten. Gib beliebige Testdaten und einen sechsstelligen Code ein.</string>
+    <string name="sign_in_privacy">gCloud verarbeitet dein Passwort auf dem Gerät. Kontodaten und Anmeldenachweise gehen direkt per HTTPS an Apple.</string>
+    <string name="two_factor">Zwei-Faktor-Bestätigung</string>
+    <string name="request_device_code">Gerätecode anfordern</string>
+    <string name="no_trusted_phone">Apple hat keine erreichbare vertrauenswürdige Telefonnummer gemeldet.</string>
+    <string name="code_label">Bestätigungscode</string>
+    <string name="verify_code">Code bestätigen</string>
+    <string name="cancel_sign_in">Anmeldung abbrechen</string>
+    <string name="refresh_folder">Aktualisieren</string>
+    <string name="empty_folder">Dieser Ordner ist leer.</string>
+    <string name="download_file">Herunterladen</string>
+    <string name="preview_file">Vorschau</string>
+    <string name="new_folder">Neuer Ordner</string>
+    <string name="upload_file">Datei hochladen</string>
+    <string name="show_copy">Kopie anzeigen</string>
+    <string name="copy_diagnosis">Diagnose kopieren</string>
+    <string name="move_entry">Verschieben</string>
+    <string name="trash_entry">In den Papierkorb</string>
+    <string name="select_file">Datei auswählen</string>
+    <string name="open_file">Öffnen</string>
+    <string name="share_file">Teilen</string>
+</resources>

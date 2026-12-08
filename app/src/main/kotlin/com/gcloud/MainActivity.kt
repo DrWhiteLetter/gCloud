@@ -1,5 +1,6 @@
 package com.gcloud
 
+import androidx.compose.ui.res.stringResource
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
@@ -49,6 +50,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.core.content.IntentCompat
+import android.net.Uri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -62,6 +65,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
+        if (savedInstanceState == null) receiveSharedFiles(intent)
         setContent {
             val state by model.state.collectAsStateWithLifecycle()
             val dark = when (state.appearance) {
@@ -83,6 +87,28 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        receiveSharedFiles(intent)
+    }
+
+    private fun receiveSharedFiles(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
+        val files = try {
+            val streams = if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            } else listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            val clip = intent.clipData
+            (streams + List(clip?.itemCount ?: 0) { clip?.getItemAt(it)?.uri }.filterNotNull())
+                .distinct()
+                .filter { it.scheme == "content" && it.authority?.startsWith("$packageName.") == false }
+        } catch (_: RuntimeException) {
+            emptyList()
+        }
+        model.receiveSharedFiles(files)
     }
 
     private fun sendFile(file: LocalDownload, share: Boolean): String? {
@@ -139,16 +165,16 @@ private fun GCloudNavigation(
     }
     NavHost(nav, startDestination = AccountPage.Checking.name, modifier = Modifier.safeDrawingPadding().imePadding()) {
         composable(AccountPage.Checking.name) {
-            if (state.page == AccountPage.Checking) AccountCard("Sitzung wiederherstellen") {
+            if (state.page == AccountPage.Checking) AccountCard(stringResource(R.string.restore_session)) {
                 if (state.accountBusy) CircularProgressIndicator()
                 state.accountMessage?.let {
                     Text(it, color = MaterialTheme.colorScheme.error)
                     state.accountDiagnosis?.let { diagnostic -> CopyDiagnosis(diagnostic) }
-                    Button(onClick = model::restore, enabled = !state.accountBusy) { Text("Erneut versuchen") }
-                    TextButton(onClick = model::logout, enabled = !state.accountBusy) { Text("Lokal abmelden") }
+                    Button(onClick = model::restore, enabled = !state.accountBusy) { Text(stringResource(R.string.try_again)) }
+                    TextButton(onClick = model::logout, enabled = !state.accountBusy) { Text(stringResource(R.string.sign_out)) }
                 }
-                TextButton(onClick = { showOffline = true }) { Text("Offline-Dateien") }
-                TextButton(onClick = onPrivacy) { Text("Datenschutz") }
+                TextButton(onClick = { showOffline = true }) { Text(stringResource(R.string.offline_files)) }
+                TextButton(onClick = onPrivacy) { Text(stringResource(R.string.privacy)) }
             }
         }
         composable(AccountPage.SignIn.name) {
@@ -189,19 +215,19 @@ private fun AccountCard(title: String, content: @Composable ColumnScope.() -> Un
 private fun SignInScreen(state: DriveState, model: DriveViewModel, onPrivacy: () -> Unit, onOffline: () -> Unit) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    AccountCard("Mit Apple Account anmelden") {
+    AccountCard(stringResource(R.string.sign_in_title)) {
         if (BuildConfig.DEBUG) {
-            Text("Demo mit Testdaten. Gib beliebige Testdaten und einen sechsstelligen Code ein.")
+            Text(stringResource(R.string.demo_sign_in))
         } else {
-            Text("gCloud verarbeitet dein Passwort auf dem Gerät. Kontodaten und Anmeldenachweise gehen direkt per HTTPS an Apple.")
+            Text(stringResource(R.string.sign_in_privacy))
         }
         OutlinedTextField(
-            username, { username = it }, Modifier.fillMaxWidth(), label = { Text("Apple Account") },
+            username, { username = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.apple_account)) },
             enabled = !state.accountBusy, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
         )
         OutlinedTextField(
-            password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Passwort") },
+            password, { password = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.password)) },
             enabled = !state.accountBusy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         )
@@ -213,30 +239,30 @@ private fun SignInScreen(state: DriveState, model: DriveViewModel, onPrivacy: ()
                 password = ""
                 model.login(username, secret)
             },
-        ) { Text(if (state.accountDiagnosis == null) "Anmelden" else "Erneut anmelden") }
-        TextButton(onClick = onOffline, enabled = !state.accountBusy) { Text("Offline-Dateien") }
-        TextButton(onClick = onPrivacy) { Text("Datenschutz") }
+        ) { Text(stringResource(if (state.accountDiagnosis == null) R.string.sign_in else R.string.sign_in_again)) }
+        TextButton(onClick = onOffline, enabled = !state.accountBusy) { Text(stringResource(R.string.offline_files)) }
+        TextButton(onClick = onPrivacy) { Text(stringResource(R.string.privacy)) }
     }
 }
 
 @Composable
 private fun CodeScreen(state: DriveState, model: DriveViewModel, onPrivacy: () -> Unit) {
     var code by remember { mutableStateOf("") }
-    BackHandler { if (!state.accountBusy) model.logout() }
+    BackHandler(onBack = model::cancelSignIn)
     AccountCard("Zwei-Faktor-Authentifizierung") {
         val phones = when (val challenge = state.challenge) {
             is TwoFactorChallenge.Device -> {
                 TextButton(enabled = !state.accountBusy, onClick = {
                     code = ""
                     model.requestCode(null, "vertrauenswürdiges Gerät")
-                }) { Text("Gerätecode anfordern") }
+                }) { Text(stringResource(R.string.request_device_code)) }
                 challenge.phones
             }
             is TwoFactorChallenge.Sms -> challenge.phones
             null -> emptyList()
         }
         if (state.challenge is TwoFactorChallenge.Sms && phones.isEmpty()) {
-            Text("Apple hat keine erreichbare vertrauenswürdige Telefonnummer gemeldet.")
+            Text(stringResource(R.string.no_trusted_phone))
         }
         for (phone in phones) {
             TextButton(enabled = !state.accountBusy, onClick = {
@@ -248,7 +274,7 @@ private fun CodeScreen(state: DriveState, model: DriveViewModel, onPrivacy: () -
             Text("Code angefordert · $destination")
             OutlinedTextField(
                 code, { code = it.filter { char -> char in '0'..'9' }.take(6) }, Modifier.fillMaxWidth(),
-                label = { Text("Bestätigungscode") }, singleLine = true, enabled = !state.accountBusy,
+                label = { Text(stringResource(R.string.code_label)) }, singleLine = true, enabled = !state.accountBusy,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
             )
@@ -256,11 +282,11 @@ private fun CodeScreen(state: DriveState, model: DriveViewModel, onPrivacy: () -
                 val secret = code.toCharArray()
                 code = ""
                 model.verifyCode(secret)
-            }) { Text("Code bestätigen") }
+            }) { Text(stringResource(R.string.verify_code)) }
         }
         AccountStatus(state)
-        TextButton(onClick = model::cancelSignIn) { Text("Anmeldung abbrechen") }
-        TextButton(onClick = onPrivacy) { Text("Datenschutz") }
+        TextButton(onClick = model::cancelSignIn) { Text(stringResource(R.string.cancel_sign_in)) }
+        TextButton(onClick = onPrivacy) { Text(stringResource(R.string.privacy)) }
     }
 }
 
@@ -272,9 +298,9 @@ private fun PrivacyDialog(onDismiss: () -> Unit) {
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Datenschutz") },
+        title = { Text(stringResource(R.string.privacy)) },
         text = { Text(notice, Modifier.verticalScroll(rememberScrollState())) },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Schließen") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close_action)) } },
     )
 }
 

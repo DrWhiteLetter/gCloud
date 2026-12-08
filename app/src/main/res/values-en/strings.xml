@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="search_folder">Search this folder</string>
+    <string name="clear_search">Clear search</string>
+    <string name="save_offline">Save offline</string>
+    <string name="rename_action">Rename</string>
+    <string name="cancel_action">Cancel</string>
+    <string name="import_here">Import here</string>
+    <plurals name="shared_files">
+        <item quantity="one">%d shared file. Choose a destination folder.</item>
+        <item quantity="other">%d shared files. Choose a destination folder.</item>
+    </plurals>
+    <string name="trash_title">Trash</string>
+    <string name="trash_empty">The trash is empty.</string>
+    <string name="restore_item">Restore</string>
+    <string name="restore_item_question">Restore “%1$s” to its original location?</string>
+    <string name="close_action">Close</string>
+    <string name="restore_session">Restore session</string>
+    <string name="try_again">Try again</string>
+    <string name="sign_out">Sign out on this device</string>
+    <string name="offline_files">Offline files</string>
+    <string name="privacy">Privacy</string>
+    <string name="sign_in_title">Sign in with Apple Account</string>
+    <string name="apple_account">Apple Account</string>
+    <string name="password">Password</string>
+    <string name="sign_in">Sign in</string>
+    <string name="sign_in_again">Sign in again</string>
+    <string name="demo_sign_in">Demo with sample data. Enter any test credentials and a six-digit code.</string>
+    <string name="sign_in_privacy">gCloud processes your password on this device. Account details and sign-in proof go directly to Apple over HTTPS.</string>
+    <string name="two_factor">Two-factor verification</string>
+    <string name="request_device_code">Request a device code</string>
+    <string name="no_trusted_phone">Apple reported no reachable trusted phone number.</string>
+    <string name="code_label">Verification code</string>
+    <string name="verify_code">Verify code</string>
+    <string name="cancel_sign_in">Cancel sign-in</string>
+    <string name="refresh_folder">Refresh</string>
+    <string name="empty_folder">This folder is empty.</string>
+    <string name="download_file">Download</string>
+    <string name="preview_file">Preview</string>
+    <string name="new_folder">New folder</string>
+    <string name="upload_file">Upload file</string>
+    <string name="show_copy">Show copy</string>
+    <string name="copy_diagnosis">Copy diagnostics</string>
+    <string name="move_entry">Move</string>
+    <string name="trash_entry">Move to trash</string>
+    <string name="select_file">Select file</string>
+    <string name="open_file">Open</string>
+    <string name="share_file">Share</string>
+</resources>

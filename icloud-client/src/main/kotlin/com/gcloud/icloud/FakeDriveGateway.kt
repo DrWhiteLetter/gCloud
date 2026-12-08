@@ -106,6 +106,27 @@ class FakeDriveGateway(extraRootFiles: Map<String, ByteArray> = emptyMap()) : Dr
         moveToTrash(item.id)
     }
 
+    override suspend fun listTrash(): List<DriveItem> = mutex.withLock {
+        trash.values.filter { it.parent !in trash }.map(Entry::item)
+    }
+
+    override suspend fun restoreFromTrash(item: DriveItem) = mutex.withLock {
+        val entry = trash[item.id]?.takeIf { it.item.revision == item.revision }
+            ?: throw DriveConflict("Der Eintrag liegt nicht mehr im Papierkorb.")
+        if (entry.parent != ROOT_ID && entries[entry.parent]?.item?.isFolder != true) {
+            throw DriveConflict("Der ursprüngliche Ordner ist nicht verfügbar.")
+        }
+        children(entry.parent).requireAvailableName(entry.item.name)
+        val pending = ArrayDeque(listOf(item.id))
+        while (pending.isNotEmpty()) {
+            val next = pending.removeFirst()
+            pending.addAll(trash.values.filter { it.parent == next }.map { it.item.id })
+            trash.remove(next)?.let { original ->
+                entries[next] = original.copy(item = original.item.copy(revision = revision()))
+            }
+        }
+    }
+
     private fun add(parent: String, name: String, data: ByteArray?, id: String = revision()) {
         val item = DriveItem(id, name, data?.size?.toLong() ?: 0, data == null, Instant.now(), revision())
         entries[id] = Entry(item, parent, data)

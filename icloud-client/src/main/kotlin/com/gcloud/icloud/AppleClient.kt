@@ -106,9 +106,9 @@ class AppleClient internal constructor(
                     null
                 }
                 409 -> authState().also { pending = Pending(it) }
-                403 -> throw ProtocolFailure("Apple hat die Anmeldung abgelehnt.")
-                412 -> throw ProtocolFailure("Dieses Konto erfordert eine Bestätigung bei Apple.")
-                else -> throw ProtocolFailure("Apple-Anmeldung HTTP ${complete.status}")
+                403 -> throw ProtocolFailure("Apple hat die Anmeldung abgelehnt. Prüfe deinen Apple Account und das Passwort.", complete.status)
+                412 -> throw ProtocolFailure("Dieses Konto erfordert eine Bestätigung bei Apple.", complete.status)
+                else -> throw ProtocolFailure("Apple hat die Anmeldung nicht abgeschlossen.", complete.status)
             }
         }
     } finally {
@@ -142,8 +142,13 @@ class AppleClient internal constructor(
             val path = if (phone == null) "/verify/trusteddevice/securitycode" else "/verify/phone/securitycode"
             val payload = mutableMapOf<String, Any>("securityCode" to mapOf("code" to String(code)))
             if (phone != null) payload.putAll(phonePayload(phone))
-            val reply = auth(path, "POST", payload, parseBody = false)
-            if (reply.status != 409 || reply.headers[SESSION_TOKEN].isNullOrBlank()) reply.requireSuccess()
+            val reply = auth(path, "POST", payload)
+            if (reply.status != 409 || reply.headers[SESSION_TOKEN].isNullOrBlank()) {
+                if (reply.status == 400 && reply.hasServiceError("-21669")) {
+                    throw ProtocolFailure("Der Bestätigungscode ist ungültig. Prüfe den Code oder fordere einen neuen an.", reply.status)
+                }
+                reply.requireSuccess()
+            }
             auth("/2sv/trust", parseBody = false).requireSuccess()
             accountLogin()
             pending = null
@@ -188,6 +193,24 @@ class AppleClient internal constructor(
         } catch (_: ReauthenticationRequired) {
             expire()
             SessionState.ReauthenticationRequired
+        }
+    }
+
+    override suspend fun requestDriveAccess(): SessionState {
+        val session = restore()
+        if (session !is SessionState.Restored) return session
+        return mutex.withLock {
+            val current = services?.takeIf { it.accountId == session.accountId }
+                ?: throw ReauthenticationRequired()
+            if (current.needsPcs) {
+                val response = driveRequest(endpoints.setup, "/requestPCS", "POST",
+                    mapOf("appName" to "iclouddrive", "derivedFromUserAction" to true)).objectBody()
+                if (response.optionalString("status") != "success" ||
+                    cookies.loadForRequest(current.drive).none { it.name == PCS_DOCUMENTS }
+                ) throw WebAccessRequired()
+                services = current.copy(needsPcs = false)
+            }
+            session
         }
     }
 
@@ -314,25 +337,31 @@ class AppleClient internal constructor(
         mutate("/moveItemsToTrash", mapOf("items" to listOf(mutationItem(current))))
     }
 
-    override suspend fun isInTrash(itemId: String): Boolean = mutex.withLock {
-        children("FOLDER::com.apple.CloudDocs::TRASH_ROOT").any { it.id == itemId }
+    override suspend fun listTrash(): List<DriveItem> = mutex.withLock { children(TRASH_ROOT) }
+
+    override suspend fun restoreFromTrash(item: DriveItem) = mutex.withLock {
+        val latest = checkedMutation(children(TRASH_ROOT), item)
+        mutate("/putBackItemsFromTrash", mapOf("items" to listOf(
+            mapOf("drivewsid" to latest.id, "etag" to requireNotNull(latest.revision)),
+        )))
     }
 
     override suspend fun uploadNew(
         parentId: String, name: String, source: File, type: String?,
         beforeCommit: (String) -> Unit, progress: (TransferProgress) -> Unit,
-    ): String = mutex.withLock {
+    ): String {
         requireDriveName(name)
         val parent = folderDocument(parentId)
-        val service = ready()
-        children(parentId).requireAvailableName(name)
         val size = source.length()
         val mediaType = type?.toMediaTypeOrNull() ?: BINARY
-        val ticket = driveRequest(service.docs, "/ws/$CLOUD_DOCS/upload/web", "POST", mapOf(
-            "filename" to name, "type" to "FILE", "size" to size.toString(), "content_type" to mediaType.toString(),
-        )).json().singleObject()
-        val newId = ticket.string("document_id")
-        val url = checkedUrl(ticket.string("url"), content = true)
+        val (service, newId, url) = mutex.withLock {
+            val current = ready()
+            children(parentId).requireAvailableName(name)
+            val ticket = driveRequest(current.docs, "/ws/$CLOUD_DOCS/upload/web", "POST", mapOf(
+                "filename" to name, "type" to "FILE", "size" to size.toString(), "content_type" to mediaType.toString(),
+            )).json().singleObject()
+            Triple(current, ticket.string("document_id"), checkedUrl(ticket.string("url"), content = true))
+        }
         val body = object : RequestBody() {
             override fun contentType() = mediaType
             override fun contentLength() = size
@@ -359,7 +388,7 @@ class AppleClient internal constructor(
         progress(TransferProgress(0, size))
         val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).post(body).build()
         val receipt = contentClient.newCall(request).readResponse { response ->
-            if (!response.isSuccessful) throw ProtocolFailure("Dateiübertragung HTTP ${response.code}")
+            if (!response.isSuccessful) throw ProtocolFailure("Dateiübertragung fehlgeschlagen.", response.code)
             response.toReply().objectBody().fieldObject("singleFile")
         }
         if (receipt.number("size") != size) throw ProtocolFailure("Apple hat eine andere Dateigröße bestätigt.")
@@ -367,24 +396,27 @@ class AppleClient internal constructor(
         for ((remote, key) in UPLOAD_RECEIPT_FIELDS) {
             receipt.optionalString(remote).takeIf { it.isNotBlank() }?.let { data[key] = it }
         }
-        children(parentId).requireAvailableName(name)
-        val now = Instant.now().toEpochMilli()
-        val remoteId = "FILE::$CLOUD_DOCS::$newId"
-        beforeCommit(remoteId)
-        // Commit only the newly allocated document. Never supply the ID of an existing destination.
-        confirmMutation {
-            val response = driveRequest(service.docs, "/ws/$CLOUD_DOCS/update/documents", "POST", mapOf(
-                "command" to "add_file", "allow_conflict" to false, "create_short_guid" to true,
-                "document_id" to newId, "data" to data, "mtime" to now, "btime" to now,
-                "path" to mapOf("path" to name, "starting_document_id" to parent),
-                "file_flags" to mapOf("is_executable" to false, "is_hidden" to false, "is_writable" to true),
-            )).objectBody()
-            checkUploadStatus(response)
-            val result = response.arrayObject("results")
-            checkUploadStatus(result)
-            if (result.fieldObject("document").string("document_id") != newId) throw UnconfirmedChange()
+        return mutex.withLock {
+            if (ready() !== service) throw ReauthenticationRequired()
+            children(parentId).requireAvailableName(name)
+            val now = Instant.now().toEpochMilli()
+            val remoteId = "FILE::$CLOUD_DOCS::$newId"
+            beforeCommit(remoteId)
+            // Commit only the newly allocated document. Never supply the ID of an existing destination.
+            confirmMutation {
+                val response = driveRequest(service.docs, "/ws/$CLOUD_DOCS/update/documents", "POST", mapOf(
+                    "command" to "add_file", "allow_conflict" to false, "create_short_guid" to true,
+                    "document_id" to newId, "data" to data, "mtime" to now, "btime" to now,
+                    "path" to mapOf("path" to name, "starting_document_id" to parent),
+                    "file_flags" to mapOf("is_executable" to false, "is_hidden" to false, "is_writable" to true),
+                )).objectBody()
+                checkUploadStatus(response)
+                val result = response.arrayObject("results")
+                checkUploadStatus(result)
+                if (result.fieldObject("document").string("document_id") != newId) throw UnconfirmedChange()
+            }
+            remoteId
         }
-        remoteId
     }
 
     private fun checkedMutation(siblings: List<DriveItem>, item: DriveItem): DriveItem {
@@ -550,7 +582,7 @@ class AppleClient internal constructor(
         val docs = webservices.getAsJsonObject("docws") ?: throw WebAccessRequired()
         val accountId = account.getAsJsonObject("dsInfo")?.optionalString("dsid").orEmpty().ifBlank { "icloud" }
         val needsPcs = drive.get("pcsRequired")?.asBoolean == true &&
-            !cookies.contains("X-APPLE-WEBAUTH-PCS-Documents")
+            !cookies.contains(PCS_DOCUMENTS)
         val result = Services(accountId, checkedUrl(drive.string("url")), checkedUrl(docs.string("url")), needsPcs)
         saveSession(accountId)
         services = result
@@ -633,17 +665,29 @@ class AppleClient internal constructor(
                 }
                 throw ServiceUnavailable(phase)
             }
-            response.toReply(parseBody)
+            val readCodeError = auth && path.endsWith("/securitycode") && response.code == 400
+            response.toReply((parseBody && response.isSuccessful) || readCodeError)
         }
     }
 
     private fun okhttp3.Response.toReply(parseBody: Boolean = true): Reply {
-        val content = if (parseBody && isSuccessful) {
+        val content = if (parseBody) {
             val source = body?.source() ?: throw ProtocolFailure("Apple-Antwort fehlt")
             if (source.request(8L * 1024 * 1024 + 1)) throw ProtocolFailure("Apple-Antwort zu groß")
             source.readUtf8()
         } else ""
         return Reply(code, headers, content)
+    }
+
+    private fun Reply.hasServiceError(code: String): Boolean {
+        val content = try {
+            json() as? JsonObject ?: return false
+        } catch (_: ProtocolFailure) {
+            return false
+        }
+        val errors = content.get("serviceErrors")?.takeIf(JsonElement::isJsonArray)?.asJsonArray
+        return content.optionalString("code") == code ||
+            errors?.any { it.isJsonObject && it.asJsonObject.optionalString("code") == code } == true
     }
 
     private fun Reply.requireSuccess() {
@@ -715,6 +759,8 @@ class AppleClient internal constructor(
         const val SESSION_TOKEN = "X-Apple-Session-Token"
         const val COUNTRY = "X-Apple-ID-Account-Country"
         const val TRUST_TOKEN = "X-Apple-TwoSV-Trust-Token"
+        private const val PCS_DOCUMENTS = "X-APPLE-WEBAUTH-PCS-Documents"
+        private const val TRASH_ROOT = "FOLDER::com.apple.CloudDocs::TRASH_ROOT"
         const val CLOUD_DOCS = "com.apple.CloudDocs"
         const val USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3.1 Safari/605.1.15"
         val AUTH_STATE = listOf(SESSION_TOKEN, COUNTRY, TRUST_TOKEN, "scnt", "X-Apple-ID-Session-Id", "X-Apple-Auth-Attributes")

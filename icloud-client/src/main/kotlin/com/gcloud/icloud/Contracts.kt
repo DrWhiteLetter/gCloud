@@ -13,6 +13,7 @@ interface AccountSession {
     suspend fun login(username: String, password: CharArray): TwoFactorChallenge?
     suspend fun requestCode(phoneNumberId: String? = null)
     suspend fun verifyCode(code: CharArray): SessionState
+    suspend fun requestDriveAccess(): SessionState = restore()
     suspend fun restore(): SessionState
     suspend fun logout()
 }
@@ -60,7 +61,11 @@ interface DriveGateway {
     suspend fun rename(parentId: String, item: DriveItem, name: String)
     suspend fun move(parentId: String, item: DriveItem, targetPath: List<String>)
     suspend fun trash(parentId: String, item: DriveItem)
-    suspend fun isInTrash(itemId: String): Boolean = false
+    suspend fun listTrash(): List<DriveItem> = emptyList()
+    suspend fun restoreFromTrash(item: DriveItem) {
+        throw DriveConflict("Dieser Dienst unterstützt die Wiederherstellung nicht.")
+    }
+    suspend fun isInTrash(itemId: String): Boolean = listTrash().any { it.id == itemId }
 }
 
 // Prefer the folder listing for known locations. The iCloud single-item response is less consistent.

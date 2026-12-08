@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Intent
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.Bundle
@@ -20,6 +21,7 @@ private const val AUTHORITY = "com.gcloud.probe.desktop"
 private const val FILE_NAME = "MS5 Drop.txt"
 private const val PAYLOAD = "gCloud MS5 — externe Testdatei\n"
 private val fileUri = Uri.parse("content://$AUTHORITY/file")
+private val secondUri = Uri.parse("content://$AUTHORITY/second")
 
 class DesktopDropProbeActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,6 +39,20 @@ class DesktopDropProbeActivity : Activity() {
                 }
             })
         }
+        panel.addView(Button(this).apply {
+            text = "Zwei Testdateien an gCloud Demo teilen"
+            setOnClickListener {
+                startActivity(Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                    type = "text/plain"
+                    setClassName("com.gcloud.demo", "com.gcloud.MainActivity")
+                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(fileUri, secondUri))
+                    clipData = ClipData.newUri(contentResolver, FILE_NAME, fileUri).apply {
+                        addItem(ClipData.Item(secondUri))
+                    }
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                })
+            }
+        })
         setContentView(panel)
     }
 }
@@ -44,16 +60,23 @@ class DesktopDropProbeActivity : Activity() {
 class DesktopDropProbeProvider : ContentProvider() {
     override fun onCreate() = true
 
-    override fun getType(uri: Uri): String? = "text/plain".takeIf { uri == fileUri }
+    private fun fixtureName(uri: Uri): String? = when (uri) {
+        fileUri -> FILE_NAME
+        secondUri -> "MS8 Share.txt"
+        else -> null
+    }
+
+    override fun getType(uri: Uri): String? = "text/plain".takeIf { fixtureName(uri) != null }
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
         selectionArgs: Array<out String>?, sortOrder: String?,
     ): MatrixCursor {
         val columns = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
         return MatrixCursor(columns).apply {
-            if (uri == fileUri) addRow(columns.map {
+            val name = fixtureName(uri)
+            if (name != null) addRow(columns.map {
                 when (it) {
-                    OpenableColumns.DISPLAY_NAME -> FILE_NAME
+                    OpenableColumns.DISPLAY_NAME -> name
                     OpenableColumns.SIZE -> PAYLOAD.encodeToByteArray().size
                     else -> null
                 }
@@ -62,8 +85,9 @@ class DesktopDropProbeProvider : ContentProvider() {
     }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-        if (uri != fileUri || mode != "r") throw FileNotFoundException()
-        val file = File(requireNotNull(context).cacheDir, FILE_NAME)
+        val name = fixtureName(uri)
+        if (name == null || mode != "r") throw FileNotFoundException()
+        val file = File(requireNotNull(context).cacheDir, name)
         if (!file.exists()) file.writeText(PAYLOAD)
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     }

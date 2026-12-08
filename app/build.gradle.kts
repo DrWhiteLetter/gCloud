@@ -4,6 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val shrinkRelease = providers.gradleProperty("gcloudShrinkRelease").map(String::toBoolean).orElse(false)
+
 android {
     namespace = "com.gcloud"
     compileSdk = 36
@@ -13,8 +15,8 @@ android {
         applicationId = "com.gcloud"
         minSdk = 26
         targetSdk = 36
-        versionCode = 15
-        versionName = "0.5.0-beta.8"
+        versionCode = 16
+        versionName = "0.5.0-beta.9"
     }
 
     buildTypes {
@@ -24,6 +26,9 @@ android {
         }
         release {
             manifestPlaceholders["appLabel"] = "gCloud"
+            isMinifyEnabled = shrinkRelease.get()
+            isShrinkResources = shrinkRelease.get()
+            if (isMinifyEnabled) proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
     }
 
@@ -45,18 +50,18 @@ android {
 dependencies {
     implementation(project(":icloud-client"))
 
-    implementation("androidx.core:core:1.15.0")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
-    implementation("androidx.navigation:navigation-compose:2.8.5")
-    implementation("androidx.compose.material:material-icons-core:1.7.6")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-    implementation("androidx.activity:activity-compose:1.10.0")
-    implementation("androidx.work:work-runtime-ktx:2.10.1")
-    implementation("androidx.compose.material3:material3:1.3.1")
-    implementation("androidx.compose.ui:ui:1.7.6")
-    implementation("androidx.compose.ui:ui-tooling-preview:1.7.6")
-    debugImplementation("androidx.compose.ui:ui-tooling:1.7.6")
+    implementation(libs.androidx.core)
+    implementation(libs.androidx.lifecycle.viewmodel)
+    implementation(libs.androidx.lifecycle.compose)
+    implementation(libs.androidx.navigation.compose)
+    implementation(libs.androidx.icons)
+    implementation(libs.coroutines.android)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.work)
+    implementation(libs.androidx.material3)
+    implementation(libs.androidx.ui.core)
+    implementation(libs.androidx.ui.preview)
+    debugImplementation(libs.androidx.ui.tooling)
 
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit)
 }

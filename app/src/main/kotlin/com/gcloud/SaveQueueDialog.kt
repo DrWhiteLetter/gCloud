@@ -1,5 +1,6 @@
 package com.gcloud
 
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -92,16 +93,18 @@ internal fun SaveQueueDialog(onCopy: (List<Folder>, DriveItem) -> Unit, close: (
                                         actionError = failure.feedback("Kopie anzeigen").message
                                     }
                                 }
-                            }) { Text("Kopie anzeigen") }
+                            }) { Text(stringResource(R.string.show_copy)) }
                         }
                         entry.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         Row {
-                            if (entry.state in setOf(WriteState.Failed, WriteState.Uncertain)) {
+                            if (entry.state in setOf(WriteState.Failed, WriteState.Uncertain) ||
+                                entry.state == WriteState.Ready && entry.detail != null
+                            ) {
                                 TextButton(onClick = { runAction { queue.retry(entry.id) } }) {
                                     Text(if (entry.state == WriteState.Uncertain) "Abgleichen" else "Erneut versuchen")
                                 }
                             }
-                            if (entry.state in setOf(WriteState.Interrupted, WriteState.Failed)) {
+                            if (entry.state in setOf(WriteState.Interrupted, WriteState.Failed, WriteState.Uncertain)) {
                                 TextButton(onClick = { discard = entry }) { Text("Verwerfen") }
                             }
                         }
@@ -109,20 +112,27 @@ internal fun SaveQueueDialog(onCopy: (List<Folder>, DriveItem) -> Unit, close: (
                 }
             }
         },
-        confirmButton = { TextButton(onClick = close) { Text("Schließen") } },
+        confirmButton = { TextButton(onClick = close) { Text(stringResource(R.string.close_action)) } },
     )
     discard?.let { entry ->
         AlertDialog(
             onDismissRequest = { discard = null },
             title = { Text("Lokale Arbeitskopie verwerfen?") },
-            text = { Text(entry.name) },
+            text = {
+                Column {
+                    Text(entry.name)
+                    if (entry.state == WriteState.Uncertain) {
+                        Text("Die Änderung in iCloud bleibt unbestätigt. Diese Aktion entfernt nur deine lokale Kopie.")
+                    }
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     discard = null
                     runAction { queue.discard(entry.id) }
                 }) { Text("Verwerfen") }
             },
-            dismissButton = { TextButton(onClick = { discard = null }) { Text("Abbrechen") } },
+            dismissButton = { TextButton(onClick = { discard = null }) { Text(stringResource(R.string.cancel_action)) } },
         )
     }
 }
