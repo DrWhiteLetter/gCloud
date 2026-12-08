@@ -6,9 +6,10 @@ import android.os.CancellationSignal
 import android.os.OperationCanceledException
 import android.provider.DocumentsContract
 import com.gcloud.GCloudApplication
+import com.gcloud.R
 import com.gcloud.UnreadableSessionException
+import com.gcloud.UserFacingFileNotFound
 import com.gcloud.icloud.SessionState
-import java.io.FileNotFoundException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -45,14 +46,14 @@ internal class SafAccess(private val app: GCloudApplication) {
             abort()
         }
         synchronized(lock) {
-            if (changing) throw FileNotFoundException("Die gCloud-Sitzung wird geändert.")
+            if (changing) throw UserFacingFileNotFound(R.string.provider_session_changing)
             active[job] = stop
         }
         try {
             signal?.setOnCancelListener(stop)
             signal?.throwIfCanceled()
             val account = app.backend.account.restore() as? SessionState.Restored
-                ?: throw FileNotFoundException("Bitte zuerst in gCloud anmelden.")
+                ?: throw UserFacingFileNotFound(R.string.provider_sign_in)
             val root = synchronized(lock) {
                 job.ensureActive()
                 index.bind(account.accountId)

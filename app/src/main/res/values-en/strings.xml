@@ -196,6 +196,10 @@
     <string name="error_space">There is not enough device storage or the local storage limit was reached.</string>
     <string name="error_service_unavailable">The Apple service is temporarily unavailable. Try again later.</string>
     <string name="error_protocol">The Apple service could not complete the request.</string>
+    <string name="error_resume_unsupported">This service does not support verified transfer resumption.</string>
+    <string name="error_restore_unsupported">This service cannot restore items from the trash.</string>
+    <string name="error_demo_upload_limit">The demo supports uploads up to 16 MiB.</string>
+    <string name="error_trash_item_missing">The item is no longer in the trash.</string>
     <string name="error_http">Apple service HTTP %1$d · %2$s</string>
     <string name="error_network">The connection was interrupted or timed out. Check your internet connection.</string>
     <string name="error_permission">Permission to access the file is missing. Select it again.</string>
@@ -269,4 +273,8 @@
     <string name="provider_type_mismatch">The file type does not match.</string>
     <string name="provider_create_unavailable">A file cannot be created in this folder.</string>
     <string name="provider_invalid_open_mode">The document cannot be opened in this mode.</string>
+    <string name="provider_path_missing">The folder path is no longer available.</string>
+    <string name="provider_session_changing">The gCloud session is changing.</string>
+    <string name="provider_download_incomplete">The download is incomplete.</string>
+    <string name="provider_cache_failed">The file could not be cached.</string>
 </resources>

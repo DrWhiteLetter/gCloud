@@ -47,9 +47,9 @@ class AppleClient internal constructor(
     private class Pending(val challenge: TwoFactorChallenge, var selectedPhone: String? = null, var sent: Boolean = false)
     private class Reply(val status: Int, val headers: Headers, val body: String) {
         fun json(): JsonElement = try {
-            gson.fromJson(body, JsonElement::class.java) ?: throw ProtocolFailure("Leere Apple-Antwort")
+            gson.fromJson(body, JsonElement::class.java) ?: throw ProtocolFailure("Empty Apple response")
         } catch (_: com.google.gson.JsonParseException) {
-            throw ProtocolFailure("Ungültige Apple-Antwort")
+            throw ProtocolFailure("Invalid Apple response")
         }
     }
 
@@ -85,7 +85,7 @@ class AppleClient internal constructor(
             )).objectBody()
             val salt = decode(challenge.string("salt"))
             val rounds = challenge.number("iteration")
-            if (rounds !in 1..1_000_000) throw ProtocolFailure("Unerwartete SRP-Iterationszahl")
+            if (rounds !in 1..1_000_000) throw ProtocolFailure("Unexpected SRP iteration count")
             val key = try {
                 AppleSrp.deriveKey(password, salt, rounds.toInt(), challenge.string("protocol"))
             } finally {
@@ -106,9 +106,9 @@ class AppleClient internal constructor(
                     null
                 }
                 409 -> authState().also { pending = Pending(it) }
-                403 -> throw ProtocolFailure("Apple hat die Anmeldung abgelehnt. Prüfe deinen Apple Account und das Passwort.", complete.status, FailureReason.SignInRejected)
-                412 -> throw ProtocolFailure("Dieses Konto erfordert eine Bestätigung bei Apple.", complete.status, FailureReason.AccountConfirmation)
-                else -> throw ProtocolFailure("Apple hat die Anmeldung nicht abgeschlossen.", complete.status)
+                403 -> throw ProtocolFailure(FailureReason.SignInRejected, complete.status)
+                412 -> throw ProtocolFailure(FailureReason.AccountConfirmation, complete.status)
+                else -> throw ProtocolFailure("Apple sign-in did not complete", complete.status)
             }
         }
     } finally {
@@ -145,7 +145,7 @@ class AppleClient internal constructor(
             val reply = auth(path, "POST", payload)
             if (reply.status != 409 || reply.headers[SESSION_TOKEN].isNullOrBlank()) {
                 if (reply.status == 400 && reply.hasServiceError("-21669")) {
-                    throw ProtocolFailure("Der Bestätigungscode ist ungültig. Prüfe den Code oder fordere einen neuen an.", reply.status, FailureReason.InvalidCode)
+                    throw ProtocolFailure(FailureReason.InvalidCode, reply.status)
                 }
                 reply.requireSuccess()
             }
@@ -224,11 +224,11 @@ class AppleClient internal constructor(
             "drivewsid" to folderId, "partialData" to false, "includeHierarchy" to false,
         )))
         val folders = reply.json().takeIf { it.isJsonArray }?.asJsonArray
-            ?: throw ProtocolFailure("Ordnerantwort ist keine Liste")
+            ?: throw ProtocolFailure("Folder response is not a list")
         val folder = folders.singleOrNull()?.takeIf { it.isJsonObject }?.asJsonObject
-            ?: throw ProtocolFailure("Ordner fehlt in der Apple-Antwort")
+            ?: throw ProtocolFailure("Folder missing from Apple response")
         val status = folder.optionalString("status")
-        if (status.isNotEmpty() && status != "OK") throw ProtocolFailure("Apple konnte den Ordner nicht lesen.")
+        if (status.isNotEmpty() && status != "OK") throw ProtocolFailure("Apple rejected the folder listing")
         val items = folder.getAsJsonArray("items") ?: return emptyList()
         return items.map { it.asJsonObject.toDriveItem() }
     }
@@ -254,13 +254,13 @@ class AppleClient internal constructor(
 
     private fun Reply.itemDetails(): DriveItem? {
         val results = json().takeIf { it.isJsonArray }?.asJsonArray
-            ?: throw ProtocolFailure("Unerwartete Apple-Dokumentantwort")
+            ?: throw ProtocolFailure("Unexpected Apple document response")
         if (results.size() == 0) return null
         val result = results.singleObject()
         return when (result.optionalString("status")) {
             "NOT_FOUND", "ID_NOT_FOUND", "ITEM_NOT_FOUND" -> null
             "", "OK" -> result.toDriveItem()
-            else -> throw ProtocolFailure("Apple konnte das Dokument nicht lesen.")
+            else -> throw ProtocolFailure("Apple rejected the document lookup")
         }
     }
 
@@ -320,11 +320,11 @@ class AppleClient internal constructor(
     override suspend fun move(parentId: String, item: DriveItem, targetPath: List<String>) = mutex.withLock {
         val target = targetPath.last()
         if (target == parentId) return@withLock
-        if (item.id in targetPath || targetPath.first() != ROOT_ID) throw DriveConflict("Der Zielordner ist ungültig.", FailureReason.InvalidDestination)
+        if (item.id in targetPath || targetPath.first() != ROOT_ID) throw DriveConflict(FailureReason.InvalidDestination)
         val current = checkedMutation(children(parentId), item)
         for ((parent, child) in targetPath.zipWithNext()) {
             if (children(parent).none { it.id == child && it.isFolder && it.manageable }) {
-                throw DriveConflict("Der Zielordner ist nicht verfügbar.", FailureReason.DestinationMissing)
+                throw DriveConflict(FailureReason.DestinationMissing)
             }
         }
         folderDocument(target)
@@ -381,17 +381,17 @@ class AppleClient internal constructor(
                             reported = written
                         }
                     }
-                    if (written != size) throw IOException("Die vorbereitete Datei hat sich geändert.")
+                    if (written != size) throw IOException("Staged upload size changed")
                 }
             }
         }
         progress(TransferProgress(0, size))
         val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).post(body).build()
         val receipt = contentClient.newCall(request).readResponse { response ->
-            if (!response.isSuccessful) throw ProtocolFailure("Dateiübertragung fehlgeschlagen.", response.code)
+            if (!response.isSuccessful) throw ProtocolFailure("Upload transfer failed", response.code)
             response.toReply().objectBody().fieldObject("singleFile")
         }
-        if (receipt.number("size") != size) throw ProtocolFailure("Apple hat eine andere Dateigröße bestätigt.")
+        if (receipt.number("size") != size) throw ProtocolFailure("Apple upload receipt size mismatch")
         val data = mutableMapOf<String, Any>("receipt" to receipt.string("receipt"), "size" to size)
         for ((remote, key) in UPLOAD_RECEIPT_FIELDS) {
             receipt.optionalString(remote).takeIf { it.isNotBlank() }?.let { data[key] = it }
@@ -422,7 +422,7 @@ class AppleClient internal constructor(
     private fun checkedMutation(siblings: List<DriveItem>, item: DriveItem): DriveItem {
         val current = siblings.firstOrNull { it.id == item.id }
         if (current == null || !current.manageable || current.revision == null || current.revision != item.revision) {
-            throw DriveConflict("Der Eintrag wurde geändert oder kann hier nicht bearbeitet werden. Aktualisiere den Ordner.", FailureReason.ChangedItem)
+            throw DriveConflict(FailureReason.ChangedItem)
         }
         return current
     }
@@ -432,7 +432,7 @@ class AppleClient internal constructor(
     private fun folderDocument(id: String): String {
         val parts = id.split("::", limit = 3)
         if (parts.size != 3 || parts[0] != "FOLDER" || parts[1] != CLOUD_DOCS || parts[2].isBlank()) {
-            throw DriveConflict("Dieser Ordner unterstützt keine Dateiänderungen.", FailureReason.ReadOnlyFolder)
+            throw DriveConflict(FailureReason.ReadOnlyFolder)
         }
         return parts[2]
     }
@@ -458,10 +458,10 @@ class AppleClient internal constructor(
     private fun checkMutationStatus(status: String, allowEmpty: Boolean = false) {
         when {
             status == "OK" || allowEmpty && status.isEmpty() -> Unit
-            status == "ETAG_CONFLICT" -> throw DriveConflict("Der Eintrag wurde geändert. Aktualisiere den Ordner.", FailureReason.ChangedItem)
-            status.contains("CONFLICT") || status.contains("EXISTS") -> throw DriveConflict("Das Ziel ist bereits belegt.", FailureReason.NameTaken)
+            status == "ETAG_CONFLICT" -> throw DriveConflict(FailureReason.ChangedItem)
+            status.contains("CONFLICT") || status.contains("EXISTS") -> throw DriveConflict(FailureReason.NameTaken)
             status.isBlank() -> throw UnconfirmedChange()
-            else -> throw DriveConflict("iCloud hat die Änderung abgelehnt.", FailureReason.ChangeRejected)
+            else -> throw DriveConflict(FailureReason.ChangeRejected)
         }
     }
 
@@ -502,13 +502,13 @@ class AppleClient internal constructor(
         ) throw DownloadResumeRejected()
         val before = findItemInParent(item.id, parentId)
         if (before?.revision != revision || before.size != item.size || before.isFolder) {
-            throw DriveConflict("Die Dateiversion hat sich geändert. Aktualisiere den Ordner und lade die Datei erneut.", FailureReason.ChangedRevision)
+            throw DriveConflict(FailureReason.ChangedRevision)
         }
         downloadContent(item.id, destination, ByteRange(resume.offset, item.size - 1), progress,
             HttpTransfer.Validation(item.size, resume.validator, onValidator))
         val after = findItemInParent(item.id, parentId)
         if (after?.revision != revision || after.size != item.size || after.isFolder) {
-            throw DriveConflict("Die Dateiversion hat sich geändert. Aktualisiere den Ordner und lade die Datei erneut.", FailureReason.ChangedRevision)
+            throw DriveConflict(FailureReason.ChangedRevision)
         }
     }
 
@@ -527,7 +527,7 @@ class AppleClient internal constructor(
             val reply = driveRequest(service.docs, "/ws/$zone/download/by_id",
                 query = mapOf("document_id" to components.last())).objectBody()
             val token = reply.getAsJsonObject("data_token") ?: reply.getAsJsonObject("package_token")
-                ?: throw ProtocolFailure("Download-Link fehlt")
+                ?: throw ProtocolFailure("Download URL missing")
             checkedUrl(token.string("url"), true)
         }
         // Download links can redirect to a CDN. No Apple cookies or auth headers go to the CDN.
@@ -537,11 +537,11 @@ class AppleClient internal constructor(
                 transfer.download(request, destination, range, validation, progress)
                 return
             } catch (redirect: DownloadRedirect) {
-                val next = url.resolve(redirect.location) ?: throw ProtocolFailure("Ungültige Download-Weiterleitung")
+                val next = url.resolve(redirect.location) ?: throw ProtocolFailure("Invalid download redirect")
                 url = checkedUrl(next.toString(), true)
             }
         }
-        throw ProtocolFailure("Zu viele Download-Weiterleitungen")
+        throw ProtocolFailure("Too many download redirects")
     }
 
     private suspend fun driveRequest(
@@ -565,7 +565,7 @@ class AppleClient internal constructor(
     }
 
     private suspend fun accountLogin() {
-        val sessionToken = authHeaders[SESSION_TOKEN] ?: throw ProtocolFailure("Apple-Sitzungstoken fehlt")
+        val sessionToken = authHeaders[SESSION_TOKEN] ?: throw ProtocolFailure("Apple session token missing")
         val account = request(endpoints.setup, "/accountLogin", "POST", mapOf(
             "accountCountryCode" to authHeaders[COUNTRY].orEmpty(),
             "dsWebAuthToken" to sessionToken, "extended_login" to true,
@@ -672,8 +672,8 @@ class AppleClient internal constructor(
 
     private fun okhttp3.Response.toReply(parseBody: Boolean = true): Reply {
         val content = if (parseBody) {
-            val source = body?.source() ?: throw ProtocolFailure("Apple-Antwort fehlt")
-            if (source.request(8L * 1024 * 1024 + 1)) throw ProtocolFailure("Apple-Antwort zu groß")
+            val source = body?.source() ?: throw ProtocolFailure("Apple response body missing")
+            if (source.request(8L * 1024 * 1024 + 1)) throw ProtocolFailure("Apple response exceeds size limit")
             source.readUtf8()
         } else ""
         return Reply(code, headers, content)
@@ -695,23 +695,23 @@ class AppleClient internal constructor(
             in 200..299 -> Unit
             401, 421 -> throw ReauthenticationRequired()
             423 -> throw WebAccessRequired()
-            else -> throw ProtocolFailure("Apple-Dienst HTTP $status", httpStatus = status)
+            else -> throw ProtocolFailure("Apple service HTTP $status", httpStatus = status)
         }
     }
 
     private fun Reply.objectBody(): JsonObject {
         requireSuccess()
         val json = json()
-        return json.takeIf { it.isJsonObject }?.asJsonObject ?: throw ProtocolFailure("Apple-Antwort ist kein Objekt")
+        return json.takeIf { it.isJsonObject }?.asJsonObject ?: throw ProtocolFailure("Apple response is not an object")
     }
 
     private fun checkedUrl(value: String, content: Boolean = false): HttpUrl {
-        val url = value.toHttpUrlOrNull() ?: throw ProtocolFailure("Ungültige Dienst-URL")
-        if (url.username.isNotEmpty() || url.password.isNotEmpty()) throw ProtocolFailure("Dienst-URL mit Zugangsdaten")
+        val url = value.toHttpUrlOrNull() ?: throw ProtocolFailure("Invalid service URL")
+        if (url.username.isNotEmpty() || url.password.isNotEmpty()) throw ProtocolFailure("Service URL contains credentials")
         if (endpoints.local && url.host == endpoints.setup.host && url.port == endpoints.setup.port) return url
         val knownHost = url.host.endsWith(".icloud.com") ||
             (content && (url.host.endsWith(".icloud-content.com") || url.host.endsWith(".cdn-apple.com")))
-        if (!url.isHttps || url.port != 443 || !knownHost) throw ProtocolFailure("Unbekannter Apple-Diensthost")
+        if (!url.isHttps || url.port != 443 || !knownHost) throw ProtocolFailure("Unrecognized Apple service host")
         return url
     }
 
@@ -773,15 +773,15 @@ class AppleClient internal constructor(
         fun JsonObject.optionalString(name: String): String =
             get(name)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
         fun JsonObject.string(name: String): String =
-            optionalString(name).ifBlank { throw ProtocolFailure("Apple-Feld fehlt: $name") }
+            optionalString(name).ifBlank { throw ProtocolFailure("Apple field missing: $name") }
         fun JsonObject.number(name: String): Long =
-            string(name).toLongOrNull() ?: throw ProtocolFailure("Ungültige Apple-Zahl: $name")
+            string(name).toLongOrNull() ?: throw ProtocolFailure("Invalid Apple numeric field: $name")
         fun JsonObject.fieldObject(name: String): JsonObject =
-            get(name)?.takeIf { it.isJsonObject }?.asJsonObject ?: throw ProtocolFailure("Apple-Objekt fehlt: $name")
+            get(name)?.takeIf { it.isJsonObject }?.asJsonObject ?: throw ProtocolFailure("Apple object missing: $name")
         fun JsonObject.arrayObject(name: String): JsonObject =
-            (get(name) ?: throw ProtocolFailure("Apple-Liste fehlt: $name")).singleObject()
+            (get(name) ?: throw ProtocolFailure("Apple array missing: $name")).singleObject()
         fun JsonElement.singleObject(): JsonObject = takeIf { it.isJsonArray }?.asJsonArray?.singleOrNull()
-            ?.takeIf { it.isJsonObject }?.asJsonObject ?: throw ProtocolFailure("Unerwartete Apple-Liste")
+            ?.takeIf { it.isJsonObject }?.asJsonObject ?: throw ProtocolFailure("Unexpected Apple array")
 
         fun defaultTransport(): OkHttpClient = OkHttpClient.Builder().followRedirects(false)
             .retryOnConnectionFailure(false).callTimeout(45, TimeUnit.SECONDS).build()

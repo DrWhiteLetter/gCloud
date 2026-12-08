@@ -27,7 +27,7 @@ internal suspend fun <T> Call.readResponse(read: (Response) -> T): T {
                 override fun onResponse(call: Call, response: Response) {
                     val result = try {
                         Result.success(response.use {
-                            if (isCanceled()) throw IOException("HTTP-Aufruf abgebrochen")
+                            if (isCanceled()) throw IOException("HTTP call canceled")
                             read(it)
                         })
                     } catch (failure: Exception) {
@@ -61,7 +61,7 @@ internal class HttpTransfer(private val client: OkHttpClient) {
         val call = client.newCall(builder.build())
         call.readResponse { response ->
             if (response.code in setOf(301, 302, 303, 307, 308, 330)) {
-                throw DownloadRedirect(response.header("Location") ?: throw ProtocolFailure("Weiterleitungsziel fehlt"))
+                throw DownloadRedirect(response.header("Location") ?: throw ProtocolFailure("Redirect location missing"))
             }
             val validator = response.headers("ETag").singleOrNull()?.takeIf(::isStrongDownloadValidator)
             val encoding = response.headers("Content-Encoding").let { values ->
@@ -71,7 +71,7 @@ internal class HttpTransfer(private val client: OkHttpClient) {
             if (requestedValidator != null && response.code in setOf(200, 412, 416)) {
                 throw DownloadResumeRejected()
             }
-            val body = response.body ?: throw ProtocolFailure("Download ohne Inhalt")
+            val body = response.body ?: throw ProtocolFailure("Download body missing")
             val total = if (range == null) {
                 if (response.code != 200) throw ProtocolFailure("Download HTTP ${response.code}", response.code)
                 body.contentLength().takeIf { it >= 0 }
@@ -86,12 +86,12 @@ internal class HttpTransfer(private val client: OkHttpClient) {
                     (requestedValidator != null && (validator != requestedValidator || completeSize != validation.size || !encoding))
                 ) {
                     if (requestedValidator != null && response.code == 206) throw DownloadResumeRejected()
-                    throw ProtocolFailure("Unerwartete Range-Antwort", response.code)
+                    throw ProtocolFailure("Unexpected range response", response.code)
                 }
                 range.length
             }
             if (!encoding) {
-                throw ProtocolFailure("Unerwartete Download-Kodierung")
+                throw ProtocolFailure("Unexpected download encoding")
             }
             if (validation != null && validator != null &&
                 (range != null || total == null || total == validation.size)
@@ -105,7 +105,7 @@ internal class HttpTransfer(private val client: OkHttpClient) {
                 val count = source.read(buffer)
                 if (count < 0) break
                 bytes += count
-                if (total != null && bytes > total) throw ProtocolFailure("Download länger als angekündigt")
+                if (total != null && bytes > total) throw ProtocolFailure("Download exceeds reported size")
                 if (call.isCanceled()) break
                 destination.write(buffer, 0, count)
                 if (bytes - lastReported >= 4L * 1024 * 1024) {
@@ -113,8 +113,8 @@ internal class HttpTransfer(private val client: OkHttpClient) {
                     lastReported = bytes
                 }
             }
-            if (call.isCanceled()) throw IOException("Download abgebrochen")
-            if (total != null && bytes != total) throw ProtocolFailure("Download unvollständig")
+            if (call.isCanceled()) throw IOException("Download canceled")
+            if (total != null && bytes != total) throw ProtocolFailure("Incomplete download")
             if (bytes != lastReported) progress(TransferProgress(bytes, total))
         }
     }

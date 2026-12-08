@@ -381,7 +381,7 @@ internal class OfflineFiles(private val app: GCloudApplication) {
         } catch (_: FileNotFoundException) {
             JSONObject()
         } catch (failure: JSONException) {
-            throw IOException("Ungültiges Offline-Verzeichnis", failure)
+            throw IOException("Invalid offline directory", failure)
         }
         val owner = record.optString("account")
         if (owner.isNotEmpty() && owner != account) {
@@ -392,7 +392,7 @@ internal class OfflineFiles(private val app: GCloudApplication) {
             val items = record.optJSONArray("entries") ?: JSONArray()
             List(items.length()) { index -> items.getJSONObject(index).toEntry() }
         } catch (failure: Exception) {
-            throw IOException("Ungültige Offline-Dateien", failure)
+            throw IOException("Invalid offline file records", failure)
         }
         if (!initialized) {
             val referenced = entries.mapNotNull { it.copy?.key }.toSet()
@@ -439,7 +439,7 @@ internal class OfflineFiles(private val app: GCloudApplication) {
     }
 }
 
-internal class OfflineSpaceException : IOException("Das Offline-Limit von 1 GiB oder der freie Gerätespeicher ist erreicht.")
+internal class OfflineSpaceException : IOException("Offline storage quota or free space exhausted")
 
 private fun OfflineEntry.toJson(): JSONObject = JSONObject()
     .put("item", itemId).put("name", name).put("status", status.name)

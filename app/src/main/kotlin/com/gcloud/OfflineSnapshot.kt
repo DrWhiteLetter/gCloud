@@ -35,16 +35,15 @@ internal suspend fun DriveGateway.resolveOfflineItem(itemId: String, location: O
         null
     }
     location.parentId?.let { parent ->
-        lookup("Ordnerabfrage") { listFolder(parent).firstOrNull { it.id == itemId } }?.let { return it }
+        lookup("Folder lookup") { listFolder(parent).firstOrNull { it.id == itemId } }?.let { return it }
     }
     location.path?.let { path ->
-        lookup("Pfadabfrage") { findItemAtPath(path) }?.let { return it }
+        lookup("Path lookup") { findItemAtPath(path) }?.let { return it }
     }
-    val item = lookup("Einzelabfrage") { findItem(itemId) }
+    val item = lookup("Item lookup") { findItem(itemId) }
     if (item == null && rejected.any { it.second == 400 }) {
         val detail = rejected.joinToString(", ") { (label, status) -> "$label HTTP $status" }
-        val action = if (location.path == null) " Öffne den ursprünglichen Ordner und wähle für die Datei erneut „Offline speichern“." else ""
-        throw ProtocolFailure("$detail.$action", httpStatus = 400,
+        throw ProtocolFailure(detail, httpStatus = 400,
             reason = if (location.path == null) FailureReason.VersionLocationUnknown else FailureReason.VersionLookupRejected)
     }
     return item
@@ -65,7 +64,7 @@ internal suspend fun writeOfflineSnapshot(
             override fun write(value: Int) = write(byteArrayOf(value.toByte()), 0, 1)
             override fun write(buffer: ByteArray, offset: Int, length: Int) {
                 job.ensureActive()
-                if (length > item.size - bytes) throw ProtocolFailure("Die Datei ist größer als von iCloud angekündigt.")
+                if (length > item.size - bytes) throw ProtocolFailure("Offline download exceeds the expected size")
                 backing.write(buffer, offset, length)
                 bytes += length
             }
@@ -76,7 +75,7 @@ internal suspend fun writeOfflineSnapshot(
             // The iCloud release uses a complete transfer, without unverified resume or range semantics.
             drive.download(item.id, output)
         }
-        if (bytes != item.size) throw ProtocolFailure("Der iCloud-Download ist unvollständig.")
+        if (bytes != item.size) throw ProtocolFailure("Offline download is incomplete")
         backing.fd.sync()
     }
     val latest = drive.resolveOfflineItem(item.id, location)

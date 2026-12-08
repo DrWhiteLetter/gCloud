@@ -1,9 +1,12 @@
 package com.gcloud.saf
 
+import com.gcloud.R
+import com.gcloud.UserFacingFileNotFound
+import com.gcloud.failurePresentation
 import com.gcloud.icloud.DriveItem
 import com.gcloud.icloud.FakeDriveGateway
-import java.io.FileNotFoundException
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -20,11 +23,11 @@ class DocumentCacheTest {
         val item = DriveItem("item", "test.bin", 512 * 1024, false)
         val drive = FakeDriveGateway()
 
-        val failure = assertThrows(FileNotFoundException::class.java) {
+        val failure = assertThrows(UserFacingFileNotFound::class.java) {
             runBlocking { cache.open("scope", item, drive) { null } }
         }
 
-        assertTrue(failure.message.orEmpty().contains("Zu wenig Speicher"))
+        assertEquals(R.string.error_space, failure.failurePresentation().detail)
         assertTrue(directory.listFiles().orEmpty().isEmpty())
     }
 }

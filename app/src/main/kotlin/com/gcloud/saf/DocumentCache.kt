@@ -4,10 +4,11 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
+import com.gcloud.R
+import com.gcloud.UserFacingFileNotFound
+import java.io.File
 import com.gcloud.icloud.DriveGateway
 import com.gcloud.icloud.DriveItem
-import java.io.File
-import java.io.FileNotFoundException
 import java.io.OutputStream
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -52,14 +53,14 @@ internal class DocumentCache(
                     if ((progress.total ?: 0) > limit) throw noSpace()
                 }
             }
-            if (item.size >= 0 && bytes != item.size) throw FileNotFoundException("Der Download ist unvollständig.")
+            if (item.size >= 0 && bytes != item.size) throw UserFacingFileNotFound(R.string.provider_download_incomplete)
             if (revision != null && refresh()?.revision != revision) {
-                throw FileNotFoundException("Die Datei wurde während des Downloads geändert. Öffne sie erneut.")
+                throw UserFacingFileNotFound(R.string.provider_original_changed)
             }
             job.ensureActive()
-            if (stage.length() != bytes) throw FileNotFoundException("Die lokale Kopie ist unvollständig.")
+            if (stage.length() != bytes) throw UserFacingFileNotFound(R.string.write_stage_missing)
             val snapshot = cacheFile ?: File(directory, stage.nameWithoutExtension + ".temporary")
-            if (!stage.renameTo(snapshot)) throw FileNotFoundException("Die Datei konnte nicht zwischengespeichert werden.")
+            if (!stage.renameTo(snapshot)) throw UserFacingFileNotFound(R.string.provider_cache_failed)
             try {
                 openFile(snapshot, transient = cacheFile == null)
             } catch (failure: Exception) {
@@ -124,7 +125,7 @@ internal class DocumentCache(
         }
     }
 
-    private fun noSpace() = FileNotFoundException("Zu wenig Speicher für den Direktzugriff auf diese Datei.")
+    private fun noSpace() = UserFacingFileNotFound(R.string.error_space)
 
     private companion object {
         const val MAX_BYTES = 8L * 1024 * 1024 * 1024

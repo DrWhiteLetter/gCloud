@@ -42,8 +42,8 @@ class FakeDriveGateway(extraRootFiles: Map<String, ByteArray> = emptyMap()) : Dr
             val current = entries[item.id]
             if (current == null || current.item.revision != item.revision || item.revision == null ||
                 current.item.size != item.size
-            ) throw DriveConflict("Die Datei wurde geändert. Aktualisiere den Ordner und lade sie erneut.")
-            current.data ?: throw DriveConflict("Der Eintrag ist keine Datei.")
+            ) throw DriveConflict(FailureReason.ChangedRevision)
+            current.data ?: throw DriveConflict("Demo item is not a file")
         }
         require(range.endInclusive < content.size)
         val start = range.start.toInt()
@@ -70,7 +70,7 @@ class FakeDriveGateway(extraRootFiles: Map<String, ByteArray> = emptyMap()) : Dr
         beforeCommit: (String) -> Unit, progress: (TransferProgress) -> Unit,
     ): String {
         requireDriveName(name)
-        if (source.length() > 16L * 1024 * 1024) throw DriveConflict("Die Demo unterstützt Uploads bis 16 MiB.")
+        if (source.length() > 16L * 1024 * 1024) throw DriveConflict(FailureReason.DemoUploadLimit)
         val bytes = source.readBytes()
         val id = mutex.withLock {
             children(parentId).requireAvailableName(name)
@@ -96,7 +96,7 @@ class FakeDriveGateway(extraRootFiles: Map<String, ByteArray> = emptyMap()) : Dr
         if (parentId == target) return@withLock
         if (item.id in targetPath || targetPath.first() != ROOT_ID ||
             targetPath.zipWithNext().any { (parent, child) -> entries[child]?.parent != parent }
-        ) throw DriveConflict("Dieser Zielordner ist nicht verfügbar.")
+        ) throw DriveConflict(FailureReason.DestinationMissing)
         children(target).requireAvailableName(item.name)
         entries[item.id] = current.copy(parent = target, item = current.item.copy(revision = revision()))
     }
@@ -112,9 +112,9 @@ class FakeDriveGateway(extraRootFiles: Map<String, ByteArray> = emptyMap()) : Dr
 
     override suspend fun restoreFromTrash(item: DriveItem) = mutex.withLock {
         val entry = trash[item.id]?.takeIf { it.item.revision == item.revision }
-            ?: throw DriveConflict("Der Eintrag liegt nicht mehr im Papierkorb.")
+            ?: throw DriveConflict(FailureReason.TrashItemMissing)
         if (entry.parent != ROOT_ID && entries[entry.parent]?.item?.isFolder != true) {
-            throw DriveConflict("Der ursprüngliche Ordner ist nicht verfügbar.")
+            throw DriveConflict(FailureReason.DestinationMissing)
         }
         children(entry.parent).requireAvailableName(entry.item.name)
         val pending = ArrayDeque(listOf(item.id))
@@ -140,7 +140,7 @@ class FakeDriveGateway(extraRootFiles: Map<String, ByteArray> = emptyMap()) : Dr
     private fun checked(parent: String, item: DriveItem): Entry {
         val entry = entries[item.id]
         if (entry == null || entry.parent != parent || entry.item.revision != item.revision) {
-            throw DriveConflict("Der Eintrag wurde geändert. Aktualisiere den Ordner.")
+            throw DriveConflict(FailureReason.ChangedItem)
         }
         return entry
     }

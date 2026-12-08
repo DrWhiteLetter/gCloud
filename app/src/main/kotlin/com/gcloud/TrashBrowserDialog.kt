@@ -16,35 +16,42 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.gcloud.icloud.DriveItem
-import java.io.IOException
+import kotlinx.coroutines.CancellationException
 
 @Composable
-internal fun TrashBrowserDialog(model: DriveViewModel, close: () -> Unit) {
+internal fun TrashBrowserDialog(
+    loadEntries: suspend () -> List<DriveItem>,
+    restoreEntry: (DriveItem) -> Unit,
+    close: () -> Unit,
+) {
     val context = LocalContext.current
-    var entries by remember { mutableStateOf<List<DriveItem>?>(null) }
-    var failure by remember { mutableStateOf<OperationFeedback?>(null) }
-    var selected by remember { mutableStateOf<DriveItem?>(null) }
-    LaunchedEffect(model) {
+    val operation = stringResource(R.string.trash_read_operation)
+    var entries by remember(loadEntries) { mutableStateOf<List<DriveItem>?>(null) }
+    var failure by remember(loadEntries) { mutableStateOf<Exception?>(null) }
+    var selected by remember(loadEntries) { mutableStateOf<DriveItem?>(null) }
+    LaunchedEffect(loadEntries) {
         try {
-            entries = model.trashEntries()
-        } catch (error: IOException) {
-            failure = error.feedback(context, context.getString(R.string.trash_read_operation))
+            entries = loadEntries()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            failure = error
         }
     }
+    val feedback = remember(failure, context, operation) { failure?.feedback(context, operation) }
     AlertDialog(
         title = { Text(stringResource(R.string.trash_title)) },
         onDismissRequest = close,
         text = {
             val current = entries
-            val error = failure
             when {
-                error != null -> Column {
-                    Text(error.message)
-                    CopyDiagnosis(error.diagnostic)
+                feedback != null -> Column {
+                    Text(feedback.message)
+                    CopyDiagnosis(feedback.diagnostic)
                 }
                 current == null -> CircularProgressIndicator()
                 current.isEmpty() -> Text(stringResource(R.string.trash_empty))
@@ -71,7 +78,7 @@ internal fun TrashBrowserDialog(model: DriveViewModel, close: () -> Unit) {
                 TextButton(onClick = {
                     selected = null
                     close()
-                    model.restoreTrashEntry(item)
+                    restoreEntry(item)
                 }) { Text(stringResource(R.string.restore_item)) }
             },
             dismissButton = { TextButton(onClick = { selected = null }) { Text(stringResource(R.string.cancel_action)) } },

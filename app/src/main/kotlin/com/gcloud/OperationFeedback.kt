@@ -52,6 +52,10 @@ internal val FailureReason.resource: Int get() = when (this) {
     FailureReason.ChangedRevision -> R.string.error_revision_changed
     FailureReason.VersionLookupRejected -> R.string.error_version_lookup
     FailureReason.VersionLocationUnknown -> R.string.error_version_location
+    FailureReason.ResumeUnsupported -> R.string.error_resume_unsupported
+    FailureReason.RestoreUnsupported -> R.string.error_restore_unsupported
+    FailureReason.DemoUploadLimit -> R.string.error_demo_upload_limit
+    FailureReason.TrashItemMissing -> R.string.error_trash_item_missing
 }
 
 internal fun Exception.failurePresentation(): FailurePresentation {

@@ -24,10 +24,10 @@ class LocalTransferProbe {
     suspend fun downloadReference(destination: OutputStream, scenario: Scenario) {
         val request = Request.Builder().url("http://127.0.0.1:8765/${scenario.path}").build()
         client.newCall(request).readResponse { response ->
-            val body = response.body ?: throw ProtocolFailure("Download ohne Inhalt")
+            val body = response.body ?: throw ProtocolFailure("Download body missing")
             if (response.code != 200) throw ProtocolFailure("Download HTTP ${response.code}")
             val bytes = body.byteStream().copyTo(destination)
-            if (bytes != body.contentLength()) throw ProtocolFailure("Download unvollständig")
+            if (bytes != body.contentLength()) throw ProtocolFailure("Incomplete download")
         }
     }
 

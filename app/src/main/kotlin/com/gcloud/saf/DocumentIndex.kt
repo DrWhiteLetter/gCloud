@@ -4,8 +4,9 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.gcloud.R
+import com.gcloud.UserFacingFileNotFound
 import com.gcloud.icloud.ROOT_ID
-import java.io.FileNotFoundException
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -65,14 +66,14 @@ internal class DocumentIndex(context: Context) : SQLiteOpenHelper(
     fun document(root: String, id: String): IndexedDocument {
         requireRoot(root)
         if (id == root) return IndexedDocument(root, ROOT_ID, null)
-        return lookup("id", id) ?: throw FileNotFoundException("Das Dokument gehört nicht zur aktuellen Sitzung.")
+        return lookup("id", id) ?: throw UserFacingFileNotFound(R.string.provider_document_missing)
     }
 
     @Synchronized
     fun account(root: String): String {
         val current = scope()
         return current?.account?.takeIf { current.root == root }
-            ?: throw FileNotFoundException("Die gCloud-Sitzung wurde gewechselt.")
+            ?: throw UserFacingFileNotFound(R.string.write_scope_changed)
     }
 
     @Synchronized
@@ -123,7 +124,7 @@ internal class DocumentIndex(context: Context) : SQLiteOpenHelper(
     }
 
     private fun requireRoot(root: String) {
-        if (scope()?.root != root) throw FileNotFoundException("Die gCloud-Sitzung wurde gewechselt.")
+        if (scope()?.root != root) throw UserFacingFileNotFound(R.string.write_scope_changed)
     }
 
     private fun byRemote(remote: String) = lookup("remote", remote)

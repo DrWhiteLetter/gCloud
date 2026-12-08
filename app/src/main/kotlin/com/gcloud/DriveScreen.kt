@@ -302,7 +302,10 @@ internal fun DriveScreen(
             openPicker()
         }) else null, onCheck = if (it.pending.isNotEmpty() && !it.requiresLogin) model::checkWriteStatus else null)
     }
-    if (showTrash) TrashBrowserDialog(model, close = { showTrash = false })
+    if (showTrash) {
+        val loadTrash = remember(model) { suspend { model.trashEntries() } }
+        TrashBrowserDialog(loadTrash, model::restoreTrashEntry, close = { showTrash = false })
+    }
     if (saveQueue) SaveQueueDialog(model::showSavedCopy) { saveQueue = false }
     if (confirmLogout) AlertDialog(
         onDismissRequest = { confirmLogout = false },

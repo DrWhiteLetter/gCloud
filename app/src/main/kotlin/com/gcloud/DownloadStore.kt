@@ -67,7 +67,7 @@ internal class DownloadStore(private val context: Context) {
         return try {
             download(drive, item, key, parentId, resume, progress)
         } catch (_: DownloadResumeRejected) {
-            if (resume == null) throw IOException("Download konnte nicht gestartet werden")
+            if (resume == null) throw IOException("Download could not start")
             onRestart()
             progress(TransferProgress(0, item.size))
             download(drive, item, key, parentId, null, progress)
@@ -99,7 +99,7 @@ internal class DownloadStore(private val context: Context) {
         }
 
         if ((!staging.isDirectory && !staging.mkdirs()) || (!ready.isDirectory && !ready.mkdirs())) {
-            throw IOException("Downloadordner fehlt")
+            throw IOException("Download directory missing")
         }
         val name = safeDownloadFileName(item.name)
         val target = File(ready, UUID.randomUUID().toString())
@@ -128,11 +128,11 @@ internal class DownloadStore(private val context: Context) {
                     if ((update.total ?: 0) > limit) throw DownloadSpaceException()
                     progress(TransferProgress(offset + update.bytes, update.total?.plus(offset)))
                 }
-                if (resume != null && written != remaining) throw ProtocolFailure("Download unvollständig")
+                if (resume != null && written != remaining) throw ProtocolFailure("Incomplete download")
             }
             job.ensureActive()
             if (!target.mkdir() || !checkpoint.content.renameTo(File(target, name))) {
-                throw IOException("Download konnte nicht abgelegt werden")
+                throw IOException("Download could not be stored")
             }
             val result = LocalDownload(FileProvider.getUriForFile(context, authority, File(target, name)), name)
             committed = true
@@ -167,7 +167,7 @@ internal class DownloadStore(private val context: Context) {
     }
 
     private fun delete(file: File) {
-        if (file.exists() && !file.deleteRecursively()) throw IOException("Lokale Dateien konnten nicht entfernt werden")
+        if (file.exists() && !file.deleteRecursively()) throw IOException("Local files could not be removed")
     }
 
     private companion object {

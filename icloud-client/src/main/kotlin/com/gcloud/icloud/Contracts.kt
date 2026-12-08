@@ -33,7 +33,7 @@ interface DriveGateway {
     suspend fun downloadRevision(
         item: DriveItem, destination: OutputStream, range: ByteRange, progress: (TransferProgress) -> Unit,
     ) {
-        throw DriveConflict("Dieser Dienst unterstützt keine bestätigte Transferfortsetzung.")
+        throw DriveConflict(FailureReason.ResumeUnsupported)
     }
     suspend fun downloadResumable(
         item: DriveItem,
@@ -63,7 +63,7 @@ interface DriveGateway {
     suspend fun trash(parentId: String, item: DriveItem)
     suspend fun listTrash(): List<DriveItem> = emptyList()
     suspend fun restoreFromTrash(item: DriveItem) {
-        throw DriveConflict("Dieser Dienst unterstützt die Wiederherstellung nicht.")
+        throw DriveConflict(FailureReason.RestoreUnsupported)
     }
     suspend fun isInTrash(itemId: String): Boolean = listTrash().any { it.id == itemId }
 }
@@ -115,31 +115,33 @@ data class DriveItem(
     val manageable: Boolean = true,
 )
 
-class ReauthenticationRequired : IOException("Die iCloud-Sitzung ist abgelaufen.")
-class WebAccessRequired : IOException("iCloud-Webzugriff oder ADP-Freigabe erforderlich.")
+class ReauthenticationRequired : IOException("iCloud session expired")
+class WebAccessRequired : IOException("iCloud web access or ADP approval required")
 enum class FailureReason {
     SignInRejected, AccountConfirmation, InvalidCode, InvalidName, InvalidNameCharacters, NameTooLong,
     NameTaken, InvalidDestination, DestinationMissing, ChangedItem, ReadOnlyFolder, ChangeRejected,
-    ChangedRevision, VersionLookupRejected, VersionLocationUnknown,
+    ChangedRevision, VersionLookupRejected, VersionLocationUnknown, ResumeUnsupported, RestoreUnsupported,
+    DemoUploadLimit, TrashItemMissing,
 }
 
 class ProtocolFailure(
     message: String, val httpStatus: Int? = null, val reason: FailureReason? = null,
-) : IOException(message)
+) : IOException(message) {
+    constructor(reason: FailureReason, httpStatus: Int? = null) : this(reason.name, httpStatus, reason)
+}
 
-class DriveConflict(message: String, val reason: FailureReason? = null) : IOException(message)
+class DriveConflict(message: String, val reason: FailureReason? = null) : IOException(message) {
+    constructor(reason: FailureReason) : this(reason.name, reason)
+}
 
-enum class ServicePhase(val diagnosticLabel: String) {
-    Verification("Bestätigungscode"), Trust("Zwei-Faktor-Bestätigung"), SignIn("Anmeldung abschließen"),
-    Setup("Anmeldung vorbereiten"), Restore("Sitzung wiederherstellen"), CreateFolder("Ordner anlegen"), Drive("iCloud Drive"),
+enum class ServicePhase {
+    Verification, Trust, SignIn, Setup, Restore, CreateFolder, Drive,
 }
 
 class ServiceUnavailable(val stage: ServicePhase) :
-    IOException("Apple service unavailable (HTTP 503, ${stage.name})") {
-    val phase: String get() = stage.diagnosticLabel
-}
+    IOException("Apple service unavailable (HTTP 503, ${stage.name})")
 class UnconfirmedChange(cause: IOException? = null) :
-    IOException("iCloud hat die Änderung nicht bestätigt. Prüfe den Ordner vor einem neuen Versuch.", cause)
+    IOException("iCloud did not confirm the change", cause)
 
 fun driveNameProblem(name: String): FailureReason? = when {
     name.isBlank() || name != name.trim() || name == "." || name == ".." -> FailureReason.InvalidName
@@ -148,23 +150,14 @@ fun driveNameProblem(name: String): FailureReason? = when {
     else -> null
 }
 
-fun driveNameError(name: String): String? = driveNameProblem(name)?.let { problem ->
-    when (problem) {
-        FailureReason.InvalidName -> "Gib einen gültigen Namen ein."
-        FailureReason.InvalidNameCharacters -> "Der Name enthält unzulässige Zeichen."
-        FailureReason.NameTooLong -> "Der Name ist zu lang."
-        else -> error("Invalid name problem")
-    }
-}
-
 internal fun requireDriveName(name: String) {
-    driveNameProblem(name)?.let { throw DriveConflict(it.name, it) }
+    driveNameProblem(name)?.let { throw DriveConflict(it) }
 }
 
 internal fun List<DriveItem>.requireAvailableName(name: String, exceptId: String? = null) {
     val key = name.comparisonName()
     if (any { it.id != exceptId && it.name.comparisonName() == key }) {
-        throw DriveConflict("Der Name ist im Zielordner bereits vergeben.", FailureReason.NameTaken)
+        throw DriveConflict(FailureReason.NameTaken)
     }
 }
 

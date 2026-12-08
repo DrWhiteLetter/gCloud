@@ -196,6 +196,10 @@
     <string name="error_space">Der freie Gerätespeicher oder das lokale Speicherlimit reicht nicht aus.</string>
     <string name="error_service_unavailable">Der Apple-Dienst ist vorübergehend nicht verfügbar. Versuche es später erneut.</string>
     <string name="error_protocol">Der Apple-Dienst konnte die Anfrage nicht abschließen.</string>
+    <string name="error_resume_unsupported">Dieser Dienst unterstützt keine bestätigte Transferfortsetzung.</string>
+    <string name="error_restore_unsupported">Dieser Dienst unterstützt keine Wiederherstellung aus dem Papierkorb.</string>
+    <string name="error_demo_upload_limit">Die Demo unterstützt Uploads bis 16 MiB.</string>
+    <string name="error_trash_item_missing">Der Eintrag liegt nicht mehr im Papierkorb.</string>
     <string name="error_http">Apple-Dienst HTTP %1$d · %2$s</string>
     <string name="error_network">Die Verbindung wurde unterbrochen oder antwortet nicht. Prüfe deine Internetverbindung.</string>
     <string name="error_permission">Der Zugriff auf die Datei fehlt. Wähle die Datei erneut aus.</string>
@@ -269,4 +273,8 @@
     <string name="provider_type_mismatch">Unpassender Dateityp.</string>
     <string name="provider_create_unavailable">In diesem Ordner kann hier keine Datei angelegt werden.</string>
     <string name="provider_invalid_open_mode">Dieses Dokument kann so nicht geöffnet werden.</string>
+    <string name="provider_path_missing">Der Ordnerpfad ist nicht mehr verfügbar.</string>
+    <string name="provider_session_changing">Die gCloud-Sitzung wird gerade gewechselt.</string>
+    <string name="provider_download_incomplete">Der Download ist unvollständig.</string>
+    <string name="provider_cache_failed">Die Datei konnte nicht zwischengespeichert werden.</string>
 </resources>

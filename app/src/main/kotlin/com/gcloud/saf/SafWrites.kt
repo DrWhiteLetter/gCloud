@@ -126,7 +126,7 @@ internal class SafWrites(private val app: GCloudApplication) {
             .filter { it.state != WriteState.Done }.map(PendingWrite::name)).mapTo(hashSetOf(), ::nameKey)
         val name = if (nameKey(displayName) in used) {
             (2..9999).asSequence().map { suffixed(displayName, " ($it)") }.firstOrNull { nameKey(it) !in used }
-                ?: throw FileNotFoundException("Der Dateiname ist bereits vergeben.")
+                ?: throw UserFacingFileNotFound(R.string.error_name_taken)
         } else displayName
         return journal.create(account, parent, name, mime, null).also { changed(it) }.id
     }

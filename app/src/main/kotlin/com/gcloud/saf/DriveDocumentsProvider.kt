@@ -19,16 +19,16 @@ import android.system.ErrnoException
 import android.system.OsConstants
 import android.os.ProxyFileDescriptorCallback
 import android.webkit.MimeTypeMap
+import com.gcloud.GCloudApplication
 import com.gcloud.R
 import com.gcloud.UserFacingFileNotFound
-import com.gcloud.localizedDetail
-import com.gcloud.GCloudApplication
 import com.gcloud.icloud.ByteRange
 import com.gcloud.icloud.DriveItem
-import com.gcloud.icloud.findItemInParent
 import com.gcloud.icloud.ROOT_ID
 import com.gcloud.icloud.ReauthenticationRequired
 import com.gcloud.icloud.WebAccessRequired
+import com.gcloud.icloud.findItemInParent
+import com.gcloud.localizedDetail
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.OutputStream
@@ -107,7 +107,7 @@ class DriveDocumentsProvider : DocumentsProvider() {
 
     override fun findDocumentPath(parentDocumentId: String?, childDocumentId: String): DocumentsContract.Path = request { root ->
         val path = pathTo(root, parentDocumentId ?: root, childDocumentId)
-            ?: throw FileNotFoundException("Der Ordnerpfad ist nicht mehr verfügbar.")
+            ?: throw UserFacingFileNotFound(R.string.provider_path_missing)
         DocumentsContract.Path(root.takeIf { parentDocumentId == null }, path)
     }
 
@@ -141,7 +141,7 @@ class DriveDocumentsProvider : DocumentsProvider() {
         try {
             return request(signal, timeout = TRANSFER_TIMEOUT_MS) { root ->
                 val record = indexed(root, documentId)
-                val parent = access.index.parent(root, record) ?: throw FileNotFoundException("Zielordner fehlt.")
+                val parent = access.index.parent(root, record) ?: throw UserFacingFileNotFound(R.string.error_destination_missing)
                 val folder = resolve(root, parent.id)
                 if (!folder.isFolder || !folder.manageable) throw UserFacingFileNotFound(R.string.provider_read_only)
                 val local = writes.lookup(root, documentId)?.takeUnless { it.state == WriteState.Done }
@@ -176,7 +176,7 @@ class DriveDocumentsProvider : DocumentsProvider() {
         workers.launch {
             try {
                 access.read(signal, abort = { runCatching { writer.closeWithError("Dateiübertragung abgebrochen.") } }) { current ->
-                    if (current != root) throw FileNotFoundException("Die gCloud-Sitzung wurde gewechselt.")
+                    if (current != root) throw UserFacingFileNotFound(R.string.write_scope_changed)
                     withTimeout(TRANSFER_TIMEOUT_MS) {
                         transfers.withPermit { drive.download(item.id, ParcelFileDescriptor.AutoCloseOutputStream(writer)) }
                     }
@@ -260,13 +260,13 @@ class DriveDocumentsProvider : DocumentsProvider() {
                             override fun write(value: Int) = write(byteArrayOf(value.toByte()), 0, 1)
 
                             override fun write(buffer: ByteArray, offset: Int, length: Int) {
-                                if (length > count - position) throw IOException("Ungültige Range-Länge")
+                                if (length > count - position) throw IOException("Invalid range length")
                                 buffer.copyInto(data, position, offset, offset + length)
                                 position += length
                             }
                         }
                         drive.downloadRevision(item, output, ByteRange(offset, offset + count - 1)) {}
-                        if (position != count) throw IOException("Unvollständige Range-Antwort")
+                        if (position != count) throw IOException("Incomplete range response")
                         position
                     }
                 } catch (_: IOException) {

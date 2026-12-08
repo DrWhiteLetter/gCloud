@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertIsDisplayed
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.gcloud.icloud.DriveItem
 import com.gcloud.icloud.FailureReason
 import com.gcloud.icloud.ProtocolFailure
 import java.util.Locale
@@ -60,6 +62,32 @@ class LocalizedFeedbackTest {
         assertTrue(english.diagnostic.contains("App version:"))
         assertFalse(english.message.contains("private.txt"))
         assertFalse(english.diagnostic.contains("token="))
+    }
+
+    @Test
+    fun trashDialogLocalizesFailureAfterLanguageChangeWithoutDisclosingRawDetails() {
+        val english = context(Locale.ENGLISH)
+        val german = context(Locale.GERMAN)
+        val locale = mutableStateOf(english)
+        val raw = "private.txt https://example.invalid/?token=test"
+        val loadEntries: suspend () -> List<DriveItem> = { throw ProtocolFailure(raw, 503) }
+        compose.setContent {
+            val current = locale.value
+            CompositionLocalProvider(
+                LocalContext provides current,
+                LocalConfiguration provides current.resources.configuration,
+            ) {
+                MaterialTheme { TrashBrowserDialog(loadEntries, restoreEntry = {}, close = {}) }
+            }
+        }
+        compose.onNodeWithText("Read trash · Apple service HTTP 503 · The Apple service could not complete the request.")
+            .assertIsDisplayed()
+        compose.onNodeWithText("private.txt", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("example.invalid", substring = true).assertDoesNotExist()
+        compose.runOnIdle { locale.value = german }
+        compose.onNodeWithText("Papierkorb lesen", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("private.txt", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("example.invalid", substring = true).assertDoesNotExist()
     }
 
     @Test

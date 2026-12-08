@@ -9,6 +9,8 @@ import android.os.StatFs
 import android.os.storage.StorageManager
 import android.system.ErrnoException
 import android.system.OsConstants
+import com.gcloud.R
+import com.gcloud.UserFacingIOException
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -43,14 +45,14 @@ internal class WriteStage(private val directory: File, private val storage: Stor
     }
 
     fun file(id: String): File {
-        if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) throw IOException("Arbeitsordner fehlt.")
+        if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) throw UserFacingIOException(R.string.write_stage_missing)
         return File(directory, "$id.stage")
     }
 
     fun open(id: String, file: File, readWrite: Boolean, truncate: Boolean, closed: (Boolean, Long, IOException?) -> Unit): ParcelFileDescriptor {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) throw IOException("Speichern benötigt Android 11 oder neuer.")
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) throw UserFacingIOException(R.string.provider_write_unavailable)
         val writer = synchronized(lock) {
-            if (handles.containsKey(id)) throw IOException("Die Datei ist bereits zum Schreiben geöffnet.")
+            if (handles.containsKey(id)) throw UserFacingIOException(R.string.provider_write_open)
             val backing = RandomAccessFile(file, "rw")
             try {
                 if (truncate) accountForSize(file) { backing.setLength(0) }
@@ -74,14 +76,14 @@ internal class WriteStage(private val directory: File, private val storage: Stor
         } catch (failure: Exception) {
             synchronized(lock) {
                 handles.remove(id)
-                writer.finish(IOException("Datei konnte nicht zum Schreiben geöffnet werden."))
+                writer.finish(UserFacingIOException(R.string.provider_write_open))
             }
             throw failure
         }
     }
 
     fun closeAll(): Set<String> = synchronized(lock) {
-        handles.values.forEach { it.finish(IOException("Die gCloud-Sitzung wurde beendet.")) }
+        handles.values.forEach { it.finish(UserFacingIOException(R.string.write_session_ended)) }
         handles.keys.toSet().also { handles.clear() }
     }
 
@@ -169,4 +171,4 @@ internal class WriteStage(private val directory: File, private val storage: Stor
     }
 }
 
-internal class NoStageSpace : IOException("Das lokale Speicherlimit für die Arbeitskopie ist erreicht.")
+internal class NoStageSpace : IOException("Working copy storage limit reached")

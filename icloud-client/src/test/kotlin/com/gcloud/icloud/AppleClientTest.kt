@@ -130,7 +130,7 @@ class AppleClientTest {
                 .setBody("""{"serviceErrors":[{"code":"-21669"}]}"""))
             val failure = assertFailsWith<ProtocolFailure> { client.verifyCode("123456".toCharArray()) }
             assertEquals(400, failure.httpStatus)
-            assertTrue(failure.message.orEmpty().contains("Bestätigungscode ist ungültig"))
+            assertEquals(FailureReason.InvalidCode, failure.reason)
             server.enqueue(MockResponse().setResponseCode(204).setHeader("X-Apple-Session-Token", "fixture"))
             server.enqueue(MockResponse().setResponseCode(204))
             server.enqueue(server.account())
@@ -333,7 +333,7 @@ class AppleClientTest {
             val failure = assertFailsWith<ServiceUnavailable> {
                 client.login("test@example.invalid", "synthetic".toCharArray())
             }
-            assertEquals("Anmeldung vorbereiten", failure.phase)
+            assertEquals(ServicePhase.Setup, failure.stage)
             assertEquals("/auth/authorize/signin", server.takeRequest().requestUrl?.encodedPath)
             assertEquals("/auth/federate", server.takeRequest().requestUrl?.encodedPath)
             assertNull(server.takeRequest(200, TimeUnit.MILLISECONDS))
