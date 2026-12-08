@@ -34,17 +34,17 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
-internal enum class OfflineStatus(val label: String) {
-    Queued("Wartet auf Verbindung"),
-    Checking("iCloud-Dateiversion wird geprüft"),
-    Downloading("Wird heruntergeladen"),
-    AwaitingLogin("Wartet auf erneute iCloud-Anmeldung"),
-    Canceled("Abgebrochen"),
-    CheckFailed("Versionsprüfung fehlgeschlagen"),
-    Ready("Offline verfügbar"),
-    Changed("Neue Version in iCloud"),
-    Missing("Datei in iCloud nicht verfügbar"),
-    Failed("Vorgang fehlgeschlagen"),
+internal enum class OfflineStatus(val label: Int) {
+    Queued(R.string.offline_queued),
+    Checking(R.string.offline_checking),
+    Downloading(R.string.offline_downloading),
+    AwaitingLogin(R.string.offline_wait_login),
+    Canceled(R.string.offline_canceled),
+    CheckFailed(R.string.offline_check_failed),
+    Ready(R.string.offline_ready),
+    Changed(R.string.offline_changed),
+    Missing(R.string.offline_missing),
+    Failed(R.string.operation_failed),
 }
 
 internal data class OfflineCopy(val key: String, val name: String, val revision: String, val size: Long)
@@ -91,14 +91,14 @@ internal class OfflineFiles(private val app: GCloudApplication) {
             }
             OfflineShelf(display.sortedBy(OfflineEntry::name), entries.sumOf { it.copy?.size ?: 0 })
         } catch (_: IOException) {
-            OfflineShelf(message = "Die Offline-Dateien konnten nicht gelesen werden.")
+            OfflineShelf(message = app.getString(R.string.offline_open_shelf_failed))
         }
     }
 
     @Synchronized
     fun pin(item: DriveItem, location: OfflineLocation) {
-        if (!item.canPinOffline()) throw IOException("Für diese Datei fehlt eine bestätigbare Version.")
-        if (item.size > OFFLINE_BUDGET) throw IOException("Diese Datei ist größer als das Offline-Limit von 1 GiB.")
+        if (!item.canPinOffline()) throw UserFacingIOException(R.string.offline_revision_unknown)
+        if (item.size > OFFLINE_BUDGET) throw UserFacingIOException(R.string.offline_over_limit)
         val account = requireAccount()
         val entries = readEntries(account)
         val current = entries.firstOrNull { it.itemId == item.id }
@@ -106,7 +106,7 @@ internal class OfflineFiles(private val app: GCloudApplication) {
             if (current.location != location) replace(account, entries, current.copy(location = location))
             return
         }
-        if (current == null && entries.size >= MAX_ENTRIES) throw IOException("Das Limit von 128 Offline-Dateien ist erreicht.")
+        if (current == null && entries.size >= MAX_ENTRIES) throw UserFacingIOException(R.string.offline_max_entries)
         val entry = (current ?: OfflineEntry(item.id, item.name)).copy(location = location)
         enqueue(account, entries, entry, item.revision)
     }
@@ -130,7 +130,7 @@ internal class OfflineFiles(private val app: GCloudApplication) {
         val entries = readEntries(account)
         val entry = entries.firstOrNull { it.itemId == itemId && it.request == null } ?: return
         if (revision != null && revision != entry.targetRevision) {
-            throw IOException("Die angebotene iCloud-Version wurde geändert. Prüfe den Eintrag erneut.")
+            throw UserFacingIOException(R.string.offline_offer_changed)
         }
         enqueue(account, entries, entry.copy(location = locationHint ?: entry.location), revision)
     }
@@ -156,8 +156,8 @@ internal class OfflineFiles(private val app: GCloudApplication) {
     fun open(itemId: String): LocalDownload {
         val account = requireAccount()
         val copy = readEntries(account).firstOrNull { it.itemId == itemId }?.copy
-            ?: throw FileNotFoundException("Diese Datei wurde noch nicht offline gespeichert.")
-        val file = validFile(copy) ?: throw FileNotFoundException("Die Offline-Kopie fehlt. Entferne den Eintrag und speichere sie erneut.")
+            ?: throw UserFacingFileNotFound(R.string.offline_not_saved)
+        val file = validFile(copy) ?: throw UserFacingFileNotFound(R.string.offline_copy_missing)
         return LocalDownload(uri(file), copy.name)
     }
 
@@ -166,7 +166,7 @@ internal class OfflineFiles(private val app: GCloudApplication) {
         val permitted = mode == "r" && localAccount()?.let { account ->
             readEntries(account).any { entry -> entry.copy?.let(::validFile)?.let(::uri) == uri }
         } == true
-        if (!permitted) throw FileNotFoundException("Die Offline-Datei ist nicht mehr freigegeben.")
+        if (!permitted) throw UserFacingFileNotFound(R.string.offline_grant_ended)
         return open()
     }
 
@@ -188,7 +188,7 @@ internal class OfflineFiles(private val app: GCloudApplication) {
         changes.value++
         cancelChecks()
         copies.listFiles().orEmpty().forEach(::removeDirectory)
-        if (!root.deleteRecursively()) throw IOException("Offline-Kopien konnten nicht entfernt werden.")
+        if (!root.deleteRecursively()) throw UserFacingIOException(R.string.offline_remove_failed)
         initialized = false
     }
 
@@ -207,30 +207,30 @@ internal class OfflineFiles(private val app: GCloudApplication) {
 
     suspend fun perform(account: String, id: String, attempt: Int): Boolean = transfers.withLock {
         val entry = request(account, id) ?: return@withLock false
-        var step = "Sitzung prüfen"
+        var step = R.string.check_session
         showWork(id, OfflineStatus.Checking)
         try {
             app.saf.read(null) { root ->
                 if (app.saf.index.account(root) != account || request(account, id) == null) return@read
                 val drive = app.backend.drive
-                step = "iCloud-Dateiversion prüfen"
+                step = R.string.check_file_version
                 val latest = drive.resolveOfflineItem(entry.itemId, entry.location)
                 when {
                     latest == null -> finish(account, id, OfflineStatus.Missing)
-                    !latest.canPinOffline() -> finish(account, id, OfflineStatus.Failed, detail = "iCloud meldet keine bestätigbare Dateiversion.")
+                    !latest.canPinOffline() -> finish(account, id, OfflineStatus.Failed, detail = app.storeText { it.getString(R.string.offline_revision_unknown) })
                     entry.targetRevision == null && entry.copy?.let {
                         it.revision == latest.revision && it.size == latest.size && validFile(it) != null
                     } == true ->
                         finish(account, id, OfflineStatus.Ready)
                     latest.revision != entry.targetRevision -> revisionChanged(account, id, latest)
                     else -> {
-                        step = "Temporäre Offline-Kopie anlegen"
+                        step = R.string.offline_create_temp
                         val stage = createStage(latest.size)
                         try {
-                            step = "iCloud-Datei herunterladen und prüfen"
+                            step = R.string.offline_download_verify
                             showWork(id, OfflineStatus.Downloading)
                             writeOfflineSnapshot(drive, latest, stage, entry.location)
-                            step = "Offline-Kopie speichern"
+                            step = R.string.offline_commit
                             commit(account, id, latest, stage)
                         } catch (failure: OfflineRevisionChanged) {
                             revisionChanged(account, id, failure.latest)
@@ -247,18 +247,19 @@ internal class OfflineFiles(private val app: GCloudApplication) {
             throw failure
         } catch (failure: IOException) {
             val auth = failure is ReauthenticationRequired || failure is WebAccessRequired ||
-                failure is FileNotFoundException && step == "Sitzung prüfen"
+                failure is FileNotFoundException && step == R.string.check_session
             if (auth) {
-                val feedback = if (failure is FileNotFoundException) ReauthenticationRequired().feedback("Offline-Datei", step)
-                    else failure.feedback("Offline-Datei", step)
-                awaitLogin(account, id, feedback)
+                val cause = if (failure is FileNotFoundException) ReauthenticationRequired() else failure
+                awaitLogin(account, id, cause, step)
                 return@withLock false
             }
             val canRetry = failure !is ProtocolFailure && failure !is FileNotFoundException && failure !is OfflineSpaceException
             if (canRetry && attempt < 3) return@withLock true
-            val feedback = failure.feedback("Offline-Datei", step)
-            val status = if (step == "iCloud-Dateiversion prüfen") OfflineStatus.CheckFailed else OfflineStatus.Failed
-            finish(account, id, status, entry.targetRevision, feedback.message, feedback.diagnostic)
+            val status = if (step == R.string.check_file_version) OfflineStatus.CheckFailed else OfflineStatus.Failed
+            finish(account, id, status, entry.targetRevision,
+                app.storeText { failure.feedback(it, it.getString(R.string.offline_operation), it.getString(step)).message },
+                app.storeText { failure.feedback(it, it.getString(R.string.offline_operation), it.getString(step)).diagnostic })
+
             false
         } finally {
             showWork(id, null)
@@ -266,17 +267,18 @@ internal class OfflineFiles(private val app: GCloudApplication) {
     }
 
     @Synchronized
-    private fun awaitLogin(account: String, id: String, feedback: OperationFeedback) {
+    private fun awaitLogin(account: String, id: String, failure: Exception, step: Int) {
         val entry = request(account, id) ?: return
         replace(account, readEntries(account), entry.copy(status = OfflineStatus.AwaitingLogin,
-            detail = feedback.message, diagnostic = feedback.diagnostic))
+            detail = app.storeText { failure.feedback(it, it.getString(R.string.offline_operation), it.getString(step)).message },
+            diagnostic = app.storeText { failure.feedback(it, it.getString(R.string.offline_operation), it.getString(step)).diagnostic }))
     }
 
     private fun revisionChanged(account: String, id: String, latest: DriveItem?) {
         when {
             latest == null -> finish(account, id, OfflineStatus.Missing)
             latest.canPinOffline() -> finish(account, id, OfflineStatus.Changed, latest.revision)
-            else -> finish(account, id, OfflineStatus.Failed, detail = "iCloud meldet keine bestätigbare Dateiversion.")
+            else -> finish(account, id, OfflineStatus.Failed, detail = app.storeText { it.getString(R.string.offline_revision_unknown) })
         }
     }
 
@@ -308,7 +310,7 @@ internal class OfflineFiles(private val app: GCloudApplication) {
         val target = file(copy)
         if (!target.parentFile!!.mkdirs() || !stage.renameTo(target)) {
             target.parentFile?.delete()
-            throw IOException("Offline-Kopie konnte nicht gespeichert werden.")
+            throw UserFacingIOException(R.string.offline_save_failed)
         }
         try {
             replace(account, readEntries(account), entry.copy(name = item.name, copy = copy,
@@ -371,7 +373,7 @@ internal class OfflineFiles(private val app: GCloudApplication) {
         null
     }
 
-    private fun requireAccount() = localAccount() ?: throw IOException("Melde dich online an, um Offline-Dateien einzurichten.")
+    private fun requireAccount() = localAccount() ?: throw UserFacingIOException(R.string.offline_sign_in)
 
     private fun readEntries(account: String): List<OfflineEntry> {
         val record = try {
@@ -402,7 +404,7 @@ internal class OfflineFiles(private val app: GCloudApplication) {
     }
 
     private fun save(account: String, entries: List<OfflineEntry>) {
-        if (!root.isDirectory && !root.mkdirs()) throw IOException("Offline-Ordner konnte nicht angelegt werden.")
+        if (!root.isDirectory && !root.mkdirs()) throw UserFacingIOException(R.string.offline_folder_missing)
         val data = JSONObject().put("account", account).put("entries", JSONArray(entries.map(OfflineEntry::toJson)))
             .toString().encodeToByteArray()
         val stream = catalog.startWrite()
@@ -414,7 +416,7 @@ internal class OfflineFiles(private val app: GCloudApplication) {
             catalog.failWrite(stream)
             throw failure
         }
-        if (!catalog.readFully().contentEquals(data)) throw IOException("Offline-Verzeichnis konnte nicht gespeichert werden.")
+        if (!catalog.readFully().contentEquals(data)) throw UserFacingIOException(R.string.offline_catalog_write_failed)
         changes.value++
     }
 

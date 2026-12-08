@@ -48,7 +48,7 @@ internal fun OfflineDialog(
             try {
                 block()
             } catch (failure: IOException) {
-                error = failure.message ?: "Die Aktion ist gerade nicht verfügbar."
+                error = failure.localizedDetail(context)
             }
         }
     }
@@ -62,31 +62,34 @@ internal fun OfflineDialog(
                 item {
                     val current = shelf
                     when {
-                        current == null -> Text("Laden …")
+                        current == null -> Text(stringResource(R.string.loading))
                         current.message != null -> Text(current.message, color = MaterialTheme.colorScheme.error)
-                        current.entries.isEmpty() -> Text("Wähle im Dateimenü „Offline speichern“, um eine Datei hier abzulegen.")
-                        else -> Text("${Formatter.formatFileSize(context, current.used)} von 1 GiB belegt")
+                        current.entries.isEmpty() -> Text(stringResource(R.string.offline_empty))
+                        else -> Text(stringResource(R.string.offline_usage, Formatter.formatFileSize(context, current.used)))
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
                 items(shelf?.entries.orEmpty(), key = OfflineEntry::itemId) { entry ->
                     Column {
                         Text(entry.name, style = MaterialTheme.typography.titleSmall)
-                        Text(entry.status.label)
-                        entry.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                        entry.diagnostic?.let { CopyDiagnosis(it) }
+                        Text(stringResource(entry.status.label))
+                        entry.detail?.let { context.readStoredText(it, "") }?.takeIf(String::isNotEmpty)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        entry.diagnostic?.let {
+                            val diagnosis = context.readStoredText(it, "")
+                            if (diagnosis.isNotEmpty()) CopyDiagnosis(diagnosis)
+                        }
                         if (entry.copy != null) {
                             TextButton(onClick = {
                                 action {
                                     val file = withContext(Dispatchers.IO) { offline.open(entry.itemId) }
                                     error = sendFile(file, false)
                                 }
-                            }) { Text("Offline-Kopie öffnen") }
+                            }) { Text(stringResource(R.string.offline_open)) }
                         }
                         val retryLabel = when (entry.status) {
-                            OfflineStatus.Changed -> "Neue Version speichern"
-                            OfflineStatus.CheckFailed, OfflineStatus.Missing -> "Version erneut prüfen"
-                            OfflineStatus.Failed, OfflineStatus.Canceled -> "Erneut versuchen"
+                            OfflineStatus.Changed -> stringResource(R.string.save_new_revision)
+                            OfflineStatus.CheckFailed, OfflineStatus.Missing -> stringResource(R.string.check_version_again)
+                            OfflineStatus.Failed, OfflineStatus.Canceled -> stringResource(R.string.try_again)
                             else -> null
                         }
                         if (entry.status == OfflineStatus.AwaitingLogin && onSignIn != null) {
@@ -94,7 +97,7 @@ internal fun OfflineDialog(
                         }
                         if (entry.request != null) {
                             TextButton(onClick = { action { withContext(Dispatchers.IO) { offline.cancel(entry.itemId) } } }) {
-                                Text("Auftrag abbrechen")
+                                Text(stringResource(R.string.cancel_job))
                             }
                         }
                         if (retryLabel != null) {
@@ -105,7 +108,7 @@ internal fun OfflineDialog(
                                 } }
                             }) { Text(retryLabel) }
                         }
-                        TextButton(onClick = { removing = entry }) { Text("Offline-Eintrag entfernen") }
+                        TextButton(onClick = { removing = entry }) { Text(stringResource(R.string.remove_offline)) }
                     }
                 }
             }
@@ -114,7 +117,7 @@ internal fun OfflineDialog(
         dismissButton = {
             if (shelf?.entries?.any { it.copy != null && it.request == null } == true) {
                 TextButton(onClick = { action { withContext(Dispatchers.IO) { offline.checkAll() } } }) {
-                    Text("Versionen prüfen")
+                    Text(stringResource(R.string.check_versions))
                 }
             }
         },
@@ -122,13 +125,13 @@ internal fun OfflineDialog(
     removing?.let { entry ->
         AlertDialog(
             onDismissRequest = { removing = null },
-            title = { Text("Offline-Eintrag entfernen?") },
-            text = { Text("„${entry.name}“ wird aus den Offline-Dateien entfernt.") },
+            title = { Text(stringResource(R.string.remove_offline_question)) },
+            text = { Text(stringResource(R.string.remove_offline_file, entry.name)) },
             confirmButton = {
                 TextButton(onClick = {
                     removing = null
                     action { withContext(Dispatchers.IO) { offline.remove(entry.itemId) } }
-                }) { Text("Entfernen") }
+                }) { Text(stringResource(R.string.remove_action)) }
             },
             dismissButton = { TextButton(onClick = { removing = null }) { Text(stringResource(R.string.cancel_action)) } },
         )

@@ -169,9 +169,9 @@ internal fun DriveScreen(
                 }
                 if (selection.isNotEmpty()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = model::clearSelection) { Icon(Icons.Default.Close, "Auswahl aufheben") }
-                        Text("${selection.size} ausgewählt", Modifier.weight(1f))
-                        DriveActionMenu("Aktionen für die Auswahl", state.canManage, selectionMenu, { selectionMenu = it }) {
+                        IconButton(onClick = model::clearSelection) { Icon(Icons.Default.Close, stringResource(R.string.clear_selection)) }
+                        Text(stringResource(R.string.selected_count, selection.size), Modifier.weight(1f))
+                        DriveActionMenu(stringResource(R.string.selection_actions), state.canManage, selectionMenu, { selectionMenu = it }) {
                             val item = selection.singleOrNull()
                             if (item != null) EntryMenuItems(item, state, model,
                                 onRename = { nameRequest = NameRequest(item) },
@@ -192,14 +192,14 @@ internal fun DriveScreen(
                 }
                 state.move?.let { move ->
                     Column(Modifier.fillMaxWidth()) {
-                        Text("Zielordner auswählen", style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(R.string.select_destination), style = MaterialTheme.typography.titleSmall)
                         Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                             TextButton(onClick = model::cancelMove) { Text(stringResource(R.string.cancel_action)) }
                             Button(
                                 onClick = model::completeMove,
                                 enabled = state.canManage && state.path != move.source &&
                                     move.items.none { item -> state.path.any { it.id == item.id } },
-                            ) { Text("Hierher verschieben") }
+                            ) { Text(stringResource(R.string.move_here)) }
                         }
                     }
                 }
@@ -222,10 +222,10 @@ internal fun DriveScreen(
                             ) {
                                 Text(state.folderError, color = MaterialTheme.colorScheme.error)
                                 Button(onClick = model::refresh, enabled = !state.accountBusy) {
-                                    Text(if (state.accessBlocked) "Freigabe erneut prüfen" else "Erneut versuchen")
+                                    Text(if (state.accessBlocked) stringResource(R.string.check_access_again) else stringResource(R.string.try_again))
                                 }
                             }
-                            state.items.isEmpty() -> Text("Dieser Ordner ist leer.", Modifier.align(Alignment.Center))
+                            state.items.isEmpty() -> Text(stringResource(R.string.empty_folder), Modifier.align(Alignment.Center))
                             else -> Entries(state, model, onRename = { nameRequest = NameRequest(it) }, onTrash = { trashRequest = it })
                         }
                     }
@@ -241,8 +241,8 @@ internal fun DriveScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Datei", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                        IconButton(onClick = model::dismissSelection) { Icon(Icons.Default.Close, "Details schließen") }
+                        Text(stringResource(R.string.file_label), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                        IconButton(onClick = model::dismissSelection) { Icon(Icons.Default.Close, stringResource(R.string.close_details)) }
                     }
                     Text(item.name, style = MaterialTheme.typography.titleMedium)
                     Text(itemMetadata(item))
@@ -306,13 +306,13 @@ internal fun DriveScreen(
     if (saveQueue) SaveQueueDialog(model::showSavedCopy) { saveQueue = false }
     if (confirmLogout) AlertDialog(
         onDismissRequest = { confirmLogout = false },
-        title = { Text("Lokal abmelden?") },
-        text = { Text("Aktive Downloads werden abgebrochen. Temporäre Kopien und Offline-Dateien werden entfernt. Ausstehende Bearbeitungen aus anderen Apps bleiben als Entwürfe auf diesem Gerät.") },
+        title = { Text(stringResource(R.string.sign_out_question)) },
+        text = { Text(stringResource(R.string.sign_out_explanation)) },
         confirmButton = {
             Button(onClick = {
                 confirmLogout = false
                 model.logout()
-            }) { Text("Abmelden") }
+            }) { Text(stringResource(R.string.sign_out_action)) }
         },
         dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text(stringResource(R.string.cancel_action)) } },
     )
@@ -332,11 +332,11 @@ private fun BrowserHeader(
             style = MaterialTheme.typography.titleLarge,
         )
         IconButton(onClick = onSearch, enabled = !state.accountBusy) {
-            Icon(Icons.Default.Search, "In diesem Ordner suchen")
+            Icon(Icons.Default.Search, stringResource(R.string.search_folder))
         }
         Box {
             IconButton(onClick = { adding = true }, enabled = state.canManage && state.move == null) {
-                Icon(Icons.Default.Add, "Hinzufügen")
+                Icon(Icons.Default.Add, stringResource(R.string.add_action))
             }
             DropdownMenu(expanded = adding, onDismissRequest = { adding = false }) {
                 DropdownMenuItem(text = { Text(stringResource(R.string.new_folder)) }, onClick = { adding = false; onCreate() })
@@ -344,11 +344,12 @@ private fun BrowserHeader(
             }
         }
         FilledTonalIconButton(onClick = { model.setGrid(!state.grid) }, enabled = !state.accountBusy) {
-            if (state.grid) Icon(Icons.AutoMirrored.Filled.List, "Listenansicht")
+            if (state.grid) Icon(Icons.AutoMirrored.Filled.List, stringResource(R.string.list_view))
             else {
+                val gridLabel = stringResource(R.string.grid_view)
                 val color = MaterialTheme.colorScheme.onSecondaryContainer
                 Canvas(Modifier.size(20.dp).semantics {
-                    this.contentDescription = "Rasteransicht"
+                    this.contentDescription = gridLabel
                 }) {
                     val side = size.width * 0.41f
                     val far = size.width - side
@@ -360,7 +361,7 @@ private fun BrowserHeader(
         }
         Box {
             IconButton(onClick = { settings = true }, enabled = !state.accountBusy) {
-                Icon(Icons.Default.MoreVert, "Browser-Menü")
+                Icon(Icons.Default.MoreVert, stringResource(R.string.browser_menu))
             }
             DropdownMenu(expanded = settings, onDismissRequest = { settings = false }) {
                 DropdownMenuItem(text = { Text(stringResource(R.string.refresh_folder)) }, onClick = { settings = false; model.refresh() },
@@ -371,18 +372,18 @@ private fun BrowserHeader(
                 }, enabled = !state.managementBusy)
                 DropdownMenuItem(text = { Text(stringResource(R.string.offline_files)) }, onClick = { settings = false; onOffline() })
                 if (com.gcloud.saf.SafWrites.supported) {
-                    DropdownMenuItem(text = { Text("Dateien aus anderen Apps") }, onClick = {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.save_queue)) }, onClick = {
                         settings = false
                         onSaveQueue()
                     })
                 }
-                DropdownMenuItem(text = { Text("Sortieren · ${state.sort.label}") }, onClick = {
+                DropdownMenuItem(text = { Text(stringResource(R.string.sort_label, stringResource(state.sort.label))) }, onClick = {
                     settings = false
                     sorting = true
                 })
                 Appearance.entries.forEach { appearance ->
                     DropdownMenuItem(
-                        text = { Text(if (appearance == state.appearance) "✓ ${appearance.label}" else appearance.label) },
+                        text = { Text(if (appearance == state.appearance) "✓ " + stringResource(appearance.label) else stringResource(appearance.label)) },
                         onClick = { settings = false; model.setAppearance(appearance) },
                     )
                 }
@@ -393,13 +394,13 @@ private fun BrowserHeader(
             DropdownMenu(expanded = sorting, onDismissRequest = { sorting = false }) {
                 SortOrder.entries.forEach { order ->
                     DropdownMenuItem(
-                        text = { Text(if (state.sort == order) "✓ ${order.label}" else order.label) },
+                        text = { Text(if (state.sort == order) "✓ " + stringResource(order.label) else stringResource(order.label)) },
                         onClick = { sorting = false; model.sortBy(order) },
                     )
                 }
                 HorizontalDivider()
                 DropdownMenuItem(
-                    text = { Text(if (state.descending) "Aufsteigend sortieren" else "Absteigend sortieren") },
+                    text = { Text(if (state.descending) stringResource(R.string.sort_ascending) else stringResource(R.string.sort_descending)) },
                     onClick = { sorting = false; model.sortBy(state.sort, !state.descending) },
                 )
             }
@@ -413,12 +414,12 @@ private fun Breadcrumbs(path: List<Folder>, enabled: Boolean, navigate: (Int) ->
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 52.dp)) {
         if (path.size > 1) {
             IconButton(enabled = enabled, onClick = { navigate(path.lastIndex - 1) }) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Übergeordneter Ordner")
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.parent_folder))
             }
         }
         if (path.size > 2) Box {
             IconButton(enabled = enabled, onClick = { expanded = true }) {
-                Icon(Icons.Default.MoreVert, "Übergeordnete Ordner anzeigen")
+                Icon(Icons.Default.MoreVert, stringResource(R.string.show_parents))
             }
             DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
                 path.dropLast(1).forEachIndexed { index, folder ->
@@ -432,7 +433,7 @@ private fun Breadcrumbs(path: List<Folder>, enabled: Boolean, navigate: (Int) ->
         if (path.size == 2) TextButton(enabled = enabled, onClick = { navigate(0) }) { Text("iCloud Drive") }
         if (path.size > 1) Text("/", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
-            if (path.size == 1) "Alle Dateien" else path.last().name,
+            if (path.size == 1) stringResource(R.string.all_files) else path.last().name,
             Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleSmall,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
@@ -455,7 +456,7 @@ private fun FolderRail(state: DriveState, model: DriveViewModel) {
     Surface(Modifier.width(184.dp).fillMaxHeight(), color = MaterialTheme.colorScheme.surfaceContainer) {
         LazyColumn(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             item {
-                Text("Ordner", Modifier.padding(horizontal = 12.dp, vertical = 18.dp),
+                Text(stringResource(R.string.folder_label), Modifier.padding(horizontal = 12.dp, vertical = 18.dp),
                     style = MaterialTheme.typography.titleMedium)
             }
             items(state.path.size, key = { index -> state.path[index].id }) { index ->
@@ -496,7 +497,7 @@ private fun Entries(state: DriveState, model: DriveViewModel, onRename: (DriveIt
             .sortedWith(compareBy<DriveItem> { !it.isFolder }.then(sort).then(byName).thenBy { it.id })
     }
     if (items.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Keine Treffer in diesem Ordner.") }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(stringResource(R.string.no_search_results)) }
         return
     }
     var anchor by rememberSaveable(state.path.last().id, state.search, state.sort, state.descending) {
@@ -561,6 +562,8 @@ private fun Entry(
     onSelect: ((Boolean) -> Unit)?, onSelectAll: (() -> Unit)?, onRename: (() -> Unit)?,
     onTrash: (() -> Unit)?, onPick: () -> Unit, menuItems: @Composable (() -> Unit) -> Unit,
 ) {
+    val clickLabel = stringResource(if (item.isFolder) R.string.open_folder else R.string.file_details)
+    val holdLabel = stringResource(R.string.select_entry)
     var menuOpen by remember(actionsEnabled) { mutableStateOf(false) }
     val selectWithModifier by rememberUpdatedState(onSelect)
     val color = when {
@@ -595,12 +598,12 @@ private fun Entry(
         color = color,
     ) {
         val content = Modifier.combinedClickable(enabled = enabled, role = Role.Button,
-            onClickLabel = if (item.isFolder) "Ordner öffnen" else "Dateidetails anzeigen",
+            onClickLabel = clickLabel,
             onClick = onPick, onLongClick = onSelect?.let { select -> { select(false) } },
-            onLongClickLabel = "Eintrag auswählen",
+            onLongClickLabel = holdLabel,
         )
         val menu: @Composable (Modifier) -> Unit = { anchor ->
-            DriveActionMenu("Aktionen für ${item.name}", actionsEnabled, menuOpen, { menuOpen = it }, anchor) {
+            DriveActionMenu(stringResource(R.string.item_actions, item.name), actionsEnabled, menuOpen, { menuOpen = it }, anchor) {
                 menuItems { menuOpen = false }
             }
         }
@@ -662,8 +665,8 @@ private fun EntryIcon(folder: Boolean) {
 @Composable
 private fun itemMetadata(item: DriveItem): String {
     val context = LocalContext.current
-    val type = if (item.isFolder) "Ordner" else if (item.size >= 0) Formatter.formatShortFileSize(context, item.size)
-        else "Größe unbekannt"
+    val type = if (item.isFolder) stringResource(R.string.folder_label) else if (item.size >= 0) Formatter.formatShortFileSize(context, item.size)
+        else stringResource(R.string.unknown_size)
     val date = item.modifiedAt?.let {
         DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withZone(ZoneId.systemDefault()).format(it)
     }
@@ -689,11 +692,11 @@ private fun DownloadPanel(
                 Text(transfer.item.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleSmall)
                 if (transfer.active) TextButton(enabled = !busy, onClick = model::cancelDownload) { Text(stringResource(R.string.cancel_action)) }
-                else IconButton(onClick = model::dismissDownload) { Icon(Icons.Default.Close, "Downloadstatus schließen") }
+                else IconButton(onClick = model::dismissDownload) { Icon(Icons.Default.Close, stringResource(R.string.close_download_status)) }
             }
             if (transfer.active) {
                 if (transfer.restarted) {
-                    Text("Der Download beginnt von vorn.",
+                    Text(stringResource(R.string.download_restarts),
                         Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
                 val progress = transfer.progress
@@ -709,7 +712,7 @@ private fun DownloadPanel(
                 }
             } else {
                 val file = transfer.file
-                val message = launchError ?: transfer.message ?: "Download abgeschlossen"
+                val message = launchError ?: transfer.message ?: stringResource(R.string.download_complete)
                 Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 transfer.diagnostic?.let { CopyDiagnosis(it) }
                 Row {
@@ -718,7 +721,7 @@ private fun DownloadPanel(
                         TextButton(enabled = !busy, onClick = { launchError = sendFile(file, true) }) { Text(stringResource(R.string.share_file)) }
                     } else {
                         TextButton(enabled = !busy, onClick = { model.startDownload(transfer.item, transfer.parentId) }) {
-                            Text(if (transfer.canResume) "Fortsetzen" else "Von vorn laden")
+                            Text(if (transfer.canResume) stringResource(R.string.resume_action) else stringResource(R.string.download_from_start))
                         }
                     }
                 }

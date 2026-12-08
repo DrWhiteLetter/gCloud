@@ -122,14 +122,14 @@ class MainActivity : ComponentActivity() {
                 clipData = ClipData.newRawUri(file.name, file.uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            startActivity(if (share) Intent.createChooser(intent, "Datei teilen") else intent)
+            startActivity(if (share) Intent.createChooser(intent, getString(R.string.share_file_title)) else intent)
             null
         } catch (_: ActivityNotFoundException) {
-            "Auf diesem Gerät ist keine passende App installiert."
+            getString(R.string.no_handler)
         } catch (_: SecurityException) {
-            "Die lokale Datei ist nicht mehr verfügbar. Lade sie erneut herunter."
+            getString(R.string.temp_file_missing)
         } catch (_: IllegalArgumentException) {
-            "Die lokale Datei ist nicht mehr verfügbar. Lade sie erneut herunter."
+            getString(R.string.temp_file_missing)
         }
     }
 }
@@ -249,12 +249,13 @@ private fun SignInScreen(state: DriveState, model: DriveViewModel, onPrivacy: ()
 private fun CodeScreen(state: DriveState, model: DriveViewModel, onPrivacy: () -> Unit) {
     var code by remember { mutableStateOf("") }
     BackHandler(onBack = model::cancelSignIn)
-    AccountCard("Zwei-Faktor-Authentifizierung") {
+    AccountCard(stringResource(R.string.two_factor)) {
         val phones = when (val challenge = state.challenge) {
             is TwoFactorChallenge.Device -> {
+                val deviceLabel = stringResource(R.string.trusted_device)
                 TextButton(enabled = !state.accountBusy, onClick = {
                     code = ""
-                    model.requestCode(null, "vertrauenswürdiges Gerät")
+                    model.requestCode(null, deviceLabel)
                 }) { Text(stringResource(R.string.request_device_code)) }
                 challenge.phones
             }
@@ -265,13 +266,14 @@ private fun CodeScreen(state: DriveState, model: DriveViewModel, onPrivacy: () -
             Text(stringResource(R.string.no_trusted_phone))
         }
         for (phone in phones) {
+            val smsLabel = stringResource(R.string.sms_to, phone.label)
             TextButton(enabled = !state.accountBusy, onClick = {
                 code = ""
-                model.requestCode(phone.id, "SMS an ${phone.label}")
-            }) { Text("SMS an ${phone.label}") }
+                model.requestCode(phone.id, smsLabel)
+            }) { Text(stringResource(R.string.sms_to, phone.label)) }
         }
         state.codeDestination?.let { destination ->
-            Text("Code angefordert · $destination")
+            Text(stringResource(R.string.code_requested, destination))
             OutlinedTextField(
                 code, { code = it.filter { char -> char in '0'..'9' }.take(6) }, Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.code_label)) }, singleLine = true, enabled = !state.accountBusy,

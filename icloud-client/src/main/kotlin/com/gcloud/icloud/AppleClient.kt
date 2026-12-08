@@ -106,8 +106,8 @@ class AppleClient internal constructor(
                     null
                 }
                 409 -> authState().also { pending = Pending(it) }
-                403 -> throw ProtocolFailure("Apple hat die Anmeldung abgelehnt. Prüfe deinen Apple Account und das Passwort.", complete.status)
-                412 -> throw ProtocolFailure("Dieses Konto erfordert eine Bestätigung bei Apple.", complete.status)
+                403 -> throw ProtocolFailure("Apple hat die Anmeldung abgelehnt. Prüfe deinen Apple Account und das Passwort.", complete.status, FailureReason.SignInRejected)
+                412 -> throw ProtocolFailure("Dieses Konto erfordert eine Bestätigung bei Apple.", complete.status, FailureReason.AccountConfirmation)
                 else -> throw ProtocolFailure("Apple hat die Anmeldung nicht abgeschlossen.", complete.status)
             }
         }
@@ -145,7 +145,7 @@ class AppleClient internal constructor(
             val reply = auth(path, "POST", payload)
             if (reply.status != 409 || reply.headers[SESSION_TOKEN].isNullOrBlank()) {
                 if (reply.status == 400 && reply.hasServiceError("-21669")) {
-                    throw ProtocolFailure("Der Bestätigungscode ist ungültig. Prüfe den Code oder fordere einen neuen an.", reply.status)
+                    throw ProtocolFailure("Der Bestätigungscode ist ungültig. Prüfe den Code oder fordere einen neuen an.", reply.status, FailureReason.InvalidCode)
                 }
                 reply.requireSuccess()
             }
@@ -320,11 +320,11 @@ class AppleClient internal constructor(
     override suspend fun move(parentId: String, item: DriveItem, targetPath: List<String>) = mutex.withLock {
         val target = targetPath.last()
         if (target == parentId) return@withLock
-        if (item.id in targetPath || targetPath.first() != ROOT_ID) throw DriveConflict("Der Zielordner ist ungültig.")
+        if (item.id in targetPath || targetPath.first() != ROOT_ID) throw DriveConflict("Der Zielordner ist ungültig.", FailureReason.InvalidDestination)
         val current = checkedMutation(children(parentId), item)
         for ((parent, child) in targetPath.zipWithNext()) {
             if (children(parent).none { it.id == child && it.isFolder && it.manageable }) {
-                throw DriveConflict("Der Zielordner ist nicht verfügbar.")
+                throw DriveConflict("Der Zielordner ist nicht verfügbar.", FailureReason.DestinationMissing)
             }
         }
         folderDocument(target)
@@ -422,7 +422,7 @@ class AppleClient internal constructor(
     private fun checkedMutation(siblings: List<DriveItem>, item: DriveItem): DriveItem {
         val current = siblings.firstOrNull { it.id == item.id }
         if (current == null || !current.manageable || current.revision == null || current.revision != item.revision) {
-            throw DriveConflict("Der Eintrag wurde geändert oder kann hier nicht bearbeitet werden. Aktualisiere den Ordner.")
+            throw DriveConflict("Der Eintrag wurde geändert oder kann hier nicht bearbeitet werden. Aktualisiere den Ordner.", FailureReason.ChangedItem)
         }
         return current
     }
@@ -432,7 +432,7 @@ class AppleClient internal constructor(
     private fun folderDocument(id: String): String {
         val parts = id.split("::", limit = 3)
         if (parts.size != 3 || parts[0] != "FOLDER" || parts[1] != CLOUD_DOCS || parts[2].isBlank()) {
-            throw DriveConflict("Dieser Ordner unterstützt keine Dateiänderungen.")
+            throw DriveConflict("Dieser Ordner unterstützt keine Dateiänderungen.", FailureReason.ReadOnlyFolder)
         }
         return parts[2]
     }
@@ -458,10 +458,10 @@ class AppleClient internal constructor(
     private fun checkMutationStatus(status: String, allowEmpty: Boolean = false) {
         when {
             status == "OK" || allowEmpty && status.isEmpty() -> Unit
-            status == "ETAG_CONFLICT" -> throw DriveConflict("Der Eintrag wurde geändert. Aktualisiere den Ordner.")
-            status.contains("CONFLICT") || status.contains("EXISTS") -> throw DriveConflict("Das Ziel ist bereits belegt.")
+            status == "ETAG_CONFLICT" -> throw DriveConflict("Der Eintrag wurde geändert. Aktualisiere den Ordner.", FailureReason.ChangedItem)
+            status.contains("CONFLICT") || status.contains("EXISTS") -> throw DriveConflict("Das Ziel ist bereits belegt.", FailureReason.NameTaken)
             status.isBlank() -> throw UnconfirmedChange()
-            else -> throw DriveConflict("iCloud hat die Änderung abgelehnt.")
+            else -> throw DriveConflict("iCloud hat die Änderung abgelehnt.", FailureReason.ChangeRejected)
         }
     }
 
@@ -502,13 +502,13 @@ class AppleClient internal constructor(
         ) throw DownloadResumeRejected()
         val before = findItemInParent(item.id, parentId)
         if (before?.revision != revision || before.size != item.size || before.isFolder) {
-            throw DriveConflict("Die Dateiversion hat sich geändert. Aktualisiere den Ordner und lade die Datei erneut.")
+            throw DriveConflict("Die Dateiversion hat sich geändert. Aktualisiere den Ordner und lade die Datei erneut.", FailureReason.ChangedRevision)
         }
         downloadContent(item.id, destination, ByteRange(resume.offset, item.size - 1), progress,
             HttpTransfer.Validation(item.size, resume.validator, onValidator))
         val after = findItemInParent(item.id, parentId)
         if (after?.revision != revision || after.size != item.size || after.isFolder) {
-            throw DriveConflict("Die Dateiversion hat sich geändert. Aktualisiere den Ordner und lade die Datei erneut.")
+            throw DriveConflict("Die Dateiversion hat sich geändert. Aktualisiere den Ordner und lade die Datei erneut.", FailureReason.ChangedRevision)
         }
     }
 
@@ -655,13 +655,13 @@ class AppleClient internal constructor(
         return api.newCall(request.method(method, body).build()).readResponse { response ->
             if (response.code == 503) {
                 val phase = when {
-                    path.startsWith("/verify/") -> "Bestätigungscode"
-                    path == "/2sv/trust" -> "Zwei-Faktor-Bestätigung"
-                    path == "/signin/complete" || path == "/accountLogin" -> "Anmeldung abschließen"
-                    auth -> "Anmeldung vorbereiten"
-                    path == "/validate" -> "Sitzung wiederherstellen"
-                    path == "/createFolders" -> "Ordner anlegen"
-                    else -> "iCloud Drive"
+                    path.startsWith("/verify/") -> ServicePhase.Verification
+                    path == "/2sv/trust" -> ServicePhase.Trust
+                    path == "/signin/complete" || path == "/accountLogin" -> ServicePhase.SignIn
+                    auth -> ServicePhase.Setup
+                    path == "/validate" -> ServicePhase.Restore
+                    path == "/createFolders" -> ServicePhase.CreateFolder
+                    else -> ServicePhase.Drive
                 }
                 throw ServiceUnavailable(phase)
             }

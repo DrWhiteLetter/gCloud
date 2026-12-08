@@ -16,4 +16,4 @@ jobs:
           java-version: '17'
           cache: gradle
       - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "platforms;android-36" "build-tools;36.0.0"'
-      - run: ./gradlew :app:assembleDebug :app:assembleRelease :app:bundleRelease :app:lintRelease :app:testDebugUnitTest :icloud-client:test
+      - run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:bundleRelease :app:lintRelease :app:testDebugUnitTest :icloud-client:test

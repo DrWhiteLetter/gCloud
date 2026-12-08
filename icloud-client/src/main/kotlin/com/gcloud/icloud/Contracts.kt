@@ -117,28 +117,54 @@ data class DriveItem(
 
 class ReauthenticationRequired : IOException("Die iCloud-Sitzung ist abgelaufen.")
 class WebAccessRequired : IOException("iCloud-Webzugriff oder ADP-Freigabe erforderlich.")
-class ProtocolFailure(message: String, val httpStatus: Int? = null) : IOException(message)
-class DriveConflict(message: String) : IOException(message)
-class ServiceUnavailable(val phase: String) :
-    IOException("Apple-Dienst vorübergehend nicht verfügbar (HTTP 503, $phase). Warte kurz und versuche es erneut.")
+enum class FailureReason {
+    SignInRejected, AccountConfirmation, InvalidCode, InvalidName, InvalidNameCharacters, NameTooLong,
+    NameTaken, InvalidDestination, DestinationMissing, ChangedItem, ReadOnlyFolder, ChangeRejected,
+    ChangedRevision, VersionLookupRejected, VersionLocationUnknown,
+}
+
+class ProtocolFailure(
+    message: String, val httpStatus: Int? = null, val reason: FailureReason? = null,
+) : IOException(message)
+
+class DriveConflict(message: String, val reason: FailureReason? = null) : IOException(message)
+
+enum class ServicePhase(val diagnosticLabel: String) {
+    Verification("Bestätigungscode"), Trust("Zwei-Faktor-Bestätigung"), SignIn("Anmeldung abschließen"),
+    Setup("Anmeldung vorbereiten"), Restore("Sitzung wiederherstellen"), CreateFolder("Ordner anlegen"), Drive("iCloud Drive"),
+}
+
+class ServiceUnavailable(val stage: ServicePhase) :
+    IOException("Apple service unavailable (HTTP 503, ${stage.name})") {
+    val phase: String get() = stage.diagnosticLabel
+}
 class UnconfirmedChange(cause: IOException? = null) :
     IOException("iCloud hat die Änderung nicht bestätigt. Prüfe den Ordner vor einem neuen Versuch.", cause)
 
-fun driveNameError(name: String): String? = when {
-    name.isBlank() || name != name.trim() || name == "." || name == ".." -> "Gib einen gültigen Namen ein."
-    name.any { it == '/' || it == '\\' || it.isISOControl() } -> "Der Name enthält unzulässige Zeichen."
-    name.toByteArray(Charsets.UTF_8).size > 255 -> "Der Name ist zu lang."
+fun driveNameProblem(name: String): FailureReason? = when {
+    name.isBlank() || name != name.trim() || name == "." || name == ".." -> FailureReason.InvalidName
+    name.any { it == '/' || it == '\\' || it.isISOControl() } -> FailureReason.InvalidNameCharacters
+    name.toByteArray(Charsets.UTF_8).size > 255 -> FailureReason.NameTooLong
     else -> null
 }
 
+fun driveNameError(name: String): String? = driveNameProblem(name)?.let { problem ->
+    when (problem) {
+        FailureReason.InvalidName -> "Gib einen gültigen Namen ein."
+        FailureReason.InvalidNameCharacters -> "Der Name enthält unzulässige Zeichen."
+        FailureReason.NameTooLong -> "Der Name ist zu lang."
+        else -> error("Invalid name problem")
+    }
+}
+
 internal fun requireDriveName(name: String) {
-    driveNameError(name)?.let { throw DriveConflict(it) }
+    driveNameProblem(name)?.let { throw DriveConflict(it.name, it) }
 }
 
 internal fun List<DriveItem>.requireAvailableName(name: String, exceptId: String? = null) {
     val key = name.comparisonName()
     if (any { it.id != exceptId && it.name.comparisonName() == key }) {
-        throw DriveConflict("Der Name ist im Zielordner bereits vergeben.")
+        throw DriveConflict("Der Name ist im Zielordner bereits vergeben.", FailureReason.NameTaken)
     }
 }
 

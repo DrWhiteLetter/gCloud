@@ -15,8 +15,9 @@ android {
         applicationId = "com.gcloud"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "0.5.0-beta.9"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = 17
+        versionName = "0.5.0-beta.10"
     }
 
     buildTypes {
@@ -64,4 +65,8 @@ dependencies {
     debugImplementation(libs.androidx.ui.tooling)
 
     testImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.ext)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.compose.test.junit)
+    debugImplementation(libs.androidx.compose.test.manifest)
 }

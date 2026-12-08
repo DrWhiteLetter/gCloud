@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draganddrop.DragAndDropEvent
@@ -40,6 +41,7 @@ internal fun DriveDropTarget(
     val canDrop by rememberUpdatedState(enabled)
     val folder by rememberUpdatedState(destination)
     var hovering by remember { mutableStateOf(false) }
+    val dropLabel = stringResource(R.string.drop_here, destination.name)
     var rejected by remember { mutableStateOf(false) }
     val target = remember(model) {
         object : DragAndDropTarget {
@@ -88,15 +90,15 @@ internal fun DriveDropTarget(
                 contentAlignment = Alignment.Center,
             ) {
                 Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.primaryContainer) {
-                    Text("Dateien in „${destination.name}“ ablegen", Modifier.padding(12.dp))
+                    Text(dropLabel, Modifier.padding(12.dp))
                 }
             }
         }
     }
     if (rejected) AlertDialog(
         onDismissRequest = { rejected = false },
-        title = { Text("Dateien konnten nicht abgelegt werden") },
-        text = { Text("Die andere App hat keine lesbaren Dateien freigegeben. Du kannst sie im Android-Dateidialog auswählen.") },
+        title = { Text(stringResource(R.string.drop_failed)) },
+        text = { Text(stringResource(R.string.drop_failed_body)) },
         confirmButton = {
             TextButton(
                 enabled = enabled,
@@ -104,8 +106,8 @@ internal fun DriveDropTarget(
                     rejected = false
                     openPicker()
                 },
-            ) { Text("Datei auswählen") }
+            ) { Text(stringResource(R.string.select_file)) }
         },
-        dismissButton = { TextButton(onClick = { rejected = false }) { Text("Schließen") } },
+        dismissButton = { TextButton(onClick = { rejected = false }) { Text(stringResource(R.string.close_action)) } },
     )
 }

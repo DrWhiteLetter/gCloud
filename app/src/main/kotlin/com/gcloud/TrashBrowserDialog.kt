@@ -17,12 +17,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.gcloud.icloud.DriveItem
 import java.io.IOException
 
 @Composable
 internal fun TrashBrowserDialog(model: DriveViewModel, close: () -> Unit) {
+    val context = LocalContext.current
     var entries by remember { mutableStateOf<List<DriveItem>?>(null) }
     var failure by remember { mutableStateOf<OperationFeedback?>(null) }
     var selected by remember { mutableStateOf<DriveItem?>(null) }
@@ -30,7 +32,7 @@ internal fun TrashBrowserDialog(model: DriveViewModel, close: () -> Unit) {
         try {
             entries = model.trashEntries()
         } catch (error: IOException) {
-            failure = error.feedback("Papierkorb lesen")
+            failure = error.feedback(context, context.getString(R.string.trash_read_operation))
         }
     }
     AlertDialog(

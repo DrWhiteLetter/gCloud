@@ -1,21 +1,22 @@
 package com.gcloud.saf
 
 import android.content.ContentValues
+import com.gcloud.R
 import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.util.UUID
 
-internal enum class WriteState(val label: String) {
-    Draft("Wartet auf Dateiinhalt"),
-    Writing("Wird bearbeitet"),
-    Ready("Wartet auf Upload"),
-    Uploading("Wird hochgeladen"),
-    Interrupted("Bearbeitung unterbrochen"),
-    Failed("Upload fehlgeschlagen"),
-    Uncertain("Ergebnis muss abgeglichen werden"),
-    Done("In iCloud gespeichert"),
+internal enum class WriteState(val label: Int) {
+    Draft(R.string.write_draft),
+    Writing(R.string.write_editing),
+    Ready(R.string.write_ready),
+    Uploading(R.string.write_uploading),
+    Interrupted(R.string.write_interrupted),
+    Failed(R.string.write_failed),
+    Uncertain(R.string.write_uncertain),
+    Done(R.string.write_done),
 }
 
 internal data class PendingWrite(

@@ -3,6 +3,7 @@ package com.gcloud
 import com.gcloud.icloud.ByteRange
 import com.gcloud.icloud.DriveGateway
 import com.gcloud.icloud.DriveItem
+import com.gcloud.icloud.FailureReason
 import com.gcloud.icloud.ProtocolFailure
 import java.io.File
 import java.io.FileOutputStream
@@ -43,7 +44,8 @@ internal suspend fun DriveGateway.resolveOfflineItem(itemId: String, location: O
     if (item == null && rejected.any { it.second == 400 }) {
         val detail = rejected.joinToString(", ") { (label, status) -> "$label HTTP $status" }
         val action = if (location.path == null) " Öffne den ursprünglichen Ordner und wähle für die Datei erneut „Offline speichern“." else ""
-        throw ProtocolFailure("$detail.$action", httpStatus = 400)
+        throw ProtocolFailure("$detail.$action", httpStatus = 400,
+            reason = if (location.path == null) FailureReason.VersionLocationUnknown else FailureReason.VersionLookupRejected)
     }
     return item
 }

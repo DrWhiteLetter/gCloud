@@ -5,9 +5,8 @@ import android.net.Uri
 import android.os.StatFs
 import android.provider.OpenableColumns
 import android.provider.DocumentsContract
-import com.gcloud.icloud.DriveConflict
 import com.gcloud.icloud.TransferProgress
-import com.gcloud.icloud.driveNameError
+import com.gcloud.icloud.driveNameProblem
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.currentCoroutineContext
@@ -21,7 +20,7 @@ internal class UploadStaging(private val resolver: ContentResolver, cache: File)
     fun inspect(uri: Uri): ImportSource {
         val type = resolver.getType(uri)
         if (type == DocumentsContract.Document.MIME_TYPE_DIR) {
-            throw DriveConflict("Wähle eine Datei aus. Ordner können hier nicht hochgeladen werden.")
+            throw UserFacingIOException(R.string.import_choose_file)
         }
         val metadata = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
         val (name, size) = metadata?.use { cursor ->
@@ -33,19 +32,19 @@ internal class UploadStaging(private val resolver: ContentResolver, cache: File)
                 displayed to size?.takeIf { it >= 0 }
             }
         } ?: (null to null)
-        val fileName = name ?: throw DriveConflict("Die ausgewählte Datei hat keinen verwendbaren Namen.")
-        driveNameError(fileName)?.let { throw DriveConflict(it) }
+        val fileName = name ?: throw UserFacingIOException(R.string.import_bad_name)
+        driveNameProblem(fileName)?.let { throw UserFacingIOException(it.resource) }
         return ImportSource(uri, fileName, size, type)
     }
 
     suspend fun stage(file: ImportSource, progress: (TransferProgress) -> Unit): File {
-        if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Upload-Ablage fehlt")
+        if (!directory.isDirectory && !directory.mkdirs()) throw UserFacingIOException(R.string.import_stage_missing)
         val limit = minOf(8L * 1024 * 1024 * 1024, StatFs(directory.path).availableBytes - 16L * 1024 * 1024)
         if (limit < 0 || (file.size ?: 0) > limit) throw DownloadSpaceException()
         val target = File.createTempFile("import-", ".part", directory)
         val job = currentCoroutineContext()
         try {
-            val input = resolver.openInputStream(file.uri) ?: throw IOException("Datei ist nicht lesbar")
+            val input = resolver.openInputStream(file.uri) ?: throw UserFacingIOException(R.string.import_file_unreadable)
             input.use {
                 target.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
@@ -65,7 +64,7 @@ internal class UploadStaging(private val resolver: ContentResolver, cache: File)
                         }
                     }
                     if (file.size != null && bytes != file.size) {
-                        throw DriveConflict("Die Dateigröße stimmt nicht mehr. Wähle die Datei erneut aus.")
+                        throw UserFacingIOException(R.string.import_size_changed)
                     }
                 }
             }

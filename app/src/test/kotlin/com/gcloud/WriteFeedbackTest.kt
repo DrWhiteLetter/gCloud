@@ -3,6 +3,7 @@ package com.gcloud
 import com.gcloud.icloud.DriveConflict
 import com.gcloud.icloud.ProtocolFailure
 import com.gcloud.icloud.ServiceUnavailable
+import com.gcloud.icloud.ServicePhase
 import com.gcloud.icloud.UnconfirmedChange
 import java.net.SocketTimeoutException
 import kotlinx.coroutines.runBlocking
@@ -32,13 +33,13 @@ class WriteFeedbackTest {
         var visible = false
         val result = performWrite("Verschieben", WriteCheck("Datei") { visible }) {
             writes++
-            throw UnconfirmedChange(ServiceUnavailable("iCloud Drive"))
+            throw UnconfirmedChange(ServiceUnavailable(ServicePhase.Drive))
         } as WriteResult.Uncertain
         assertFalse(result.check.confirmed())
         visible = true
         assertTrue(result.check.confirmed())
         assertEquals(1, writes)
-        assertTrue(result.feedback.diagnostic.contains("HTTP: 503"))
+        assertEquals(503, result.failure.failurePresentation().http)
     }
 
     @Test
@@ -55,23 +56,14 @@ class WriteFeedbackTest {
     }
 
     @Test
-    fun diagnosticContainsOnlyOperationPhaseStatusVersionAndTime() {
+    fun protocolErrorsUseStructuredStatusAndSafeDetail() {
         val error = ProtocolFailure("private.txt https://example.invalid/?token=sekret", 400)
-        val result = error.feedback("Offline-Datei", "iCloud-Dateiversion prüfen")
-        assertTrue(result.message.contains("HTTP 400"))
-        assertEquals(listOf("Vorgang", "Phase", "HTTP", "App-Version", "Zeitpunkt"),
-            result.diagnostic.lines().map { it.substringBefore(':') })
-        assertFalse(result.diagnostic.contains("private.txt"))
-        assertFalse(result.diagnostic.contains("https"))
-        assertFalse(result.diagnostic.contains("sekret"))
+        assertEquals(FailurePresentation(R.string.error_protocol, 400), error.failurePresentation())
     }
 
     @Test
     fun networkAndLocalSpaceHaveDistinctMessages() {
-        val network = SocketTimeoutException().feedback("Download")
-        val storage = OfflineSpaceException().feedback("Offline-Datei")
-        assertTrue(network.message.contains("Internetverbindung"))
-        assertTrue(storage.message.contains("Gerätespeicher"))
-        assertFalse(network.message.contains("Gerätespeicher"))
+        assertEquals(R.string.error_network, SocketTimeoutException().failurePresentation().detail)
+        assertEquals(R.string.error_space, OfflineSpaceException().failurePresentation().detail)
     }
 }

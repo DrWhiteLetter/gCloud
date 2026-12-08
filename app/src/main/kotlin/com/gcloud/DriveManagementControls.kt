@@ -46,7 +46,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.gcloud.icloud.DriveItem
-import com.gcloud.icloud.driveNameError
+import com.gcloud.icloud.driveNameProblem
 
 internal data class NameRequest(val item: DriveItem? = null)
 internal fun Modifier.driveEntryKeys(
@@ -113,11 +113,11 @@ internal fun EntryMenuItems(
             onClick = { closeMenu(); model.startDownload(item) },
         )
         if (item.canPinOffline()) {
-            DropdownMenuItem(text = { Text("Offline speichern") }, onClick = { closeMenu(); model.pinOffline(item) })
+            DropdownMenuItem(text = { Text(stringResource(R.string.save_offline)) }, onClick = { closeMenu(); model.pinOffline(item) })
         }
     }
     if (item.manageable && state.canManage) {
-        DropdownMenuItem(text = { Text("Umbenennen") }, onClick = { closeMenu(); onRename() })
+        DropdownMenuItem(text = { Text(stringResource(R.string.rename_action)) }, onClick = { closeMenu(); onRename() })
         DropdownMenuItem(
             text = { Text(stringResource(R.string.move_entry)) },
             onClick = { closeMenu(); model.beginMove(listOf(item)) },
@@ -125,7 +125,7 @@ internal fun EntryMenuItems(
         DropdownMenuItem(text = { Text(stringResource(R.string.trash_entry)) }, onClick = { closeMenu(); onTrash() })
         val selected = item.id in state.selection
         DropdownMenuItem(
-            text = { Text(if (selected) "Auswahl für Eintrag aufheben" else "Auswählen") },
+            text = { Text(if (selected) stringResource(R.string.unselect_entry) else stringResource(R.string.choose_entry)) },
             onClick = { closeMenu(); model.toggleSelection(item) },
         )
     }
@@ -134,14 +134,14 @@ internal fun EntryMenuItems(
 @Composable
 internal fun NameDialog(request: NameRequest, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
     var name by remember(request) { mutableStateOf(request.item?.name.orEmpty()) }
-    val error = driveNameError(name)
+    val error = driveNameProblem(name)?.let { stringResource(it.resource) }
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(decorFitsSystemWindows = false),
-        title = { Text(if (request.item == null) "Neuer Ordner" else "Umbenennen") },
+        title = { Text(if (request.item == null) stringResource(R.string.new_folder) else stringResource(R.string.rename_action)) },
         text = {
             OutlinedTextField(
-                name, { name = it }, label = { Text("Name") }, singleLine = true,
+                name, { name = it }, label = { Text(stringResource(R.string.name_label)) }, singleLine = true,
                 isError = name.isNotEmpty() && error != null,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { if (error == null) onConfirm(name) }),
@@ -150,7 +150,7 @@ internal fun NameDialog(request: NameRequest, onDismiss: () -> Unit, onConfirm: 
         },
         confirmButton = {
             Button(onClick = { onConfirm(name) }, enabled = error == null) {
-                Text(if (request.item == null) "Erstellen" else "Speichern")
+                Text(if (request.item == null) stringResource(R.string.create_action) else stringResource(R.string.save_action))
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel_action)) } },
@@ -161,11 +161,11 @@ internal fun NameDialog(request: NameRequest, onDismiss: () -> Unit, onConfirm: 
 internal fun TrashDialog(items: List<DriveItem>, onDismiss: () -> Unit, confirm: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("In den Papierkorb?") },
+        title = { Text(stringResource(R.string.trash_question)) },
         text = {
             Text(
-                if (items.size == 1) "„${items.first().name}“ in den Papierkorb verschieben?"
-                else "${items.size} ausgewählte Einträge in den Papierkorb verschieben?",
+                if (items.size == 1) stringResource(R.string.trash_one, items.first().name)
+                else stringResource(R.string.trash_many, items.size),
             )
         },
         confirmButton = { Button(onClick = confirm) { Text(stringResource(R.string.trash_entry)) } },
@@ -231,17 +231,17 @@ internal fun ChangeDialog(
                 Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                report.confirmed.forEach { Text("$it · bestätigt") }
+                report.confirmed.forEach { Text(stringResource(R.string.confirmed_item, it)) }
                 report.failures.forEach { Text(it) }
-                report.pending.forEach { Text("${it.name} · Ergebnis unklar") }
+                report.pending.forEach { Text(stringResource(R.string.uncertain_item, it.name)) }
                 report.diagnostic?.let { CopyDiagnosis(it) }
             }
         },
         confirmButton = {
             when {
-                onCheck != null -> TextButton(onClick = onCheck) { Text("Status prüfen") }
+                onCheck != null -> TextButton(onClick = onCheck) { Text(stringResource(R.string.check_status)) }
                 onImport != null -> TextButton(onClick = onImport) { Text(stringResource(R.string.select_file)) }
-                else -> TextButton(onClick = close) { Text(if (report.requiresLogin) "Erneut anmelden" else "Schließen") }
+                else -> TextButton(onClick = close) { Text(if (report.requiresLogin) stringResource(R.string.sign_in_again) else stringResource(R.string.close_action)) }
             }
         },
         dismissButton = { if (onCheck != null || onImport != null) TextButton(onClick = close) { Text(stringResource(R.string.close_action)) } },

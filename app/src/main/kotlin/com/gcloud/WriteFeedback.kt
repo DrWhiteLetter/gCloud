@@ -13,7 +13,7 @@ internal data class WriteCheck(val name: String, val verify: suspend () -> Boole
 
 internal sealed interface WriteResult {
     data class Confirmed(val name: String) : WriteResult
-    data class Uncertain(val check: WriteCheck, val feedback: OperationFeedback) : WriteResult
+    data class Uncertain(val check: WriteCheck, val failure: UnconfirmedChange, val operation: String) : WriteResult
 }
 
 /** Reconciliation only reads the target state. The original mutation is invoked once. */
@@ -26,5 +26,5 @@ internal suspend fun performWrite(
     WriteResult.Confirmed(check.name)
 } catch (failure: UnconfirmedChange) {
     if (check.confirmed()) WriteResult.Confirmed(check.name)
-    else WriteResult.Uncertain(check, failure.feedback(operation))
+    else WriteResult.Uncertain(check, failure, operation)
 }

@@ -1,5 +1,10 @@
 package com.gcloud.saf
 
+import com.gcloud.R
+import com.gcloud.localizedDetail
+import com.gcloud.storeText
+import com.gcloud.UserFacingFileNotFound
+import com.gcloud.UserFacingIOException
 import com.gcloud.Folder
 
 import android.os.Build
@@ -18,7 +23,8 @@ import com.gcloud.icloud.DriveItem
 import com.gcloud.icloud.ProtocolFailure
 import com.gcloud.icloud.ReauthenticationRequired
 import com.gcloud.icloud.WebAccessRequired
-import com.gcloud.icloud.driveNameError
+import com.gcloud.icloud.driveNameProblem
+import com.gcloud.resource
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -88,11 +94,11 @@ internal class SafWrites(private val app: GCloudApplication) {
 
     suspend fun savedCopy(id: String): Pair<List<Folder>, DriveItem> = app.saf.read(null) { root ->
         val entry = journal.get(id)?.takeIf { it.account == app.saf.index.account(root) && it.state == WriteState.Done }
-            ?: throw FileNotFoundException("Dieser Speicherauftrag gehört nicht zur aktuellen Sitzung.")
+            ?: throw UserFacingFileNotFound(R.string.write_scope_changed)
         val folders = mutableMapOf<String, List<DriveItem>>()
         val path = verifiedPath(root, entry.parent, folders)
         val item = drive.listFolder(entry.parent).singleOrNull { it.id == entry.remote && !it.isFolder }
-            ?: throw FileNotFoundException("Die Kopie ist im bestätigten Zielordner nicht mehr verfügbar.")
+            ?: throw UserFacingFileNotFound(R.string.write_copy_not_found)
         path to item
     }
 
@@ -102,19 +108,19 @@ internal class SafWrites(private val app: GCloudApplication) {
         folders: MutableMap<String, List<DriveItem>>,
     ): List<Folder> {
         val ids = app.saf.index.folderPath(root, parent)
-            ?: throw FileNotFoundException("Der bisherige Zielordner ist nicht mehr erreichbar.")
+            ?: throw UserFacingFileNotFound(R.string.write_target_unreachable)
         return listOf(Folder(com.gcloud.icloud.ROOT_ID, "iCloud Drive")) + ids.zipWithNext().map { (ancestor, child) ->
             val item = folders.getOrPut(ancestor) { drive.listFolder(ancestor) }
                 .singleOrNull { it.id == child && it.isFolder }
-                ?: throw FileNotFoundException("Der bisherige Zielordner ist nicht mehr erreichbar.")
+                ?: throw UserFacingFileNotFound(R.string.write_target_unreachable)
             Folder(item.id, item.name, item.manageable)
         }
     }
 
     @Synchronized
     fun create(root: String, parent: String, mime: String, displayName: String, existing: List<DriveItem>): String {
-        if (!writable(root)) throw FileNotFoundException("Für dieses Gerät oder Konto ist kein bestätigter Schreibzugriff verfügbar.")
-        driveNameError(displayName)?.let { throw FileNotFoundException(it) }
+        if (!writable(root)) throw UserFacingFileNotFound(R.string.provider_write_unavailable)
+        driveNameProblem(displayName)?.let { throw UserFacingFileNotFound(it.resource) }
         val account = app.saf.index.account(root)
         val used = (existing.map(DriveItem::name) + journal.children(account, parent)
             .filter { it.state != WriteState.Done }.map(PendingWrite::name)).mapTo(hashSetOf(), ::nameKey)
@@ -135,7 +141,7 @@ internal class SafWrites(private val app: GCloudApplication) {
         mode: String, refresh: suspend () -> DriveItem?,
     ): ParcelFileDescriptor {
         if (!writable(root) || mode !in setOf("w", "wt", "rw", "rwt")) {
-            throw FileNotFoundException("gCloud unterstützt hier w, wt, rw und rwt.")
+            throw UserFacingFileNotFound(R.string.provider_write_mode)
         }
         val new = lookup(root, document)?.takeUnless { it.state == WriteState.Done }
         val truncate = mode != "rw"
@@ -146,7 +152,7 @@ internal class SafWrites(private val app: GCloudApplication) {
         }
         val file = stage.file(entry.id)
         if (!journal.transition(entry.id, setOf(WriteState.Draft), WriteState.Writing)) {
-            throw FileNotFoundException("Diese Datei ist gerade geöffnet oder wartet auf Bestätigung.")
+            throw UserFacingFileNotFound(R.string.provider_write_open)
         }
         changed(entry)
         try {
@@ -155,7 +161,7 @@ internal class SafWrites(private val app: GCloudApplication) {
             return stage.open(entry.id, file, mode.startsWith("rw"), truncate) { modified, size, error ->
                 when {
                     error != null -> journal.transition(entry.id, WRITING, WriteState.Interrupted, size,
-                        if (error is NoStageSpace) error.message else "Kein bestätigter Schreibabschluss.")
+                        if (error is NoStageSpace) app.storeText { error.localizedDetail(it) } else app.storeText { it.getString(R.string.write_no_close) })
                     !modified && entry.original != null -> {
                         if (journal.get(entry.id)?.state == WriteState.Writing) remove(entry)
                     }
@@ -188,13 +194,13 @@ internal class SafWrites(private val app: GCloudApplication) {
             drive.download(item.id, output)
         }
         if (item.size >= 0 && item.size != bytes || item.revision != null && refresh()?.revision != item.revision) {
-            throw FileNotFoundException("Die Basisdatei wurde geändert. Öffne sie erneut.")
+            throw UserFacingFileNotFound(R.string.provider_original_changed)
         }
     }
 
     fun endSession() {
         stage.closeAll().forEach { id ->
-            journal.transition(id, WRITING, WriteState.Interrupted, detail = "Die gCloud-Sitzung wurde beendet.")
+            journal.transition(id, WRITING, WriteState.Interrupted, detail = app.storeText { it.getString(R.string.write_session_ended) })
         }
         signal()
     }
@@ -239,7 +245,7 @@ internal class SafWrites(private val app: GCloudApplication) {
                     val confirmed = drive.listFolder(entry.parent).any { it.id == entry.remote && it.size == entry.size }
                     if (confirmed) done(entry, WriteState.Uncertain)
                     else recordWorkerIssue(entry, WriteState.Uncertain,
-                        "Die reservierte Kopie ist im Zielordner noch nicht bestätigt. Gleiche erneut ab oder verwirf nur die lokale Kopie.")
+                        app.storeText { it.getString(R.string.write_check_not_visible) })
                     return@read UploadOutcome.Finished
                 }
                 if (journal.get(id)?.state == WriteState.Writing) return@read UploadOutcome.Retry
@@ -249,14 +255,14 @@ internal class SafWrites(private val app: GCloudApplication) {
         } catch (failure: CancellationException) {
             throw failure
         } catch (_: FileNotFoundException) {
-            recordWorkerIssue(entry, entry.state, "Melde dich in gCloud erneut an. Die lokale Kopie bleibt gespeichert.")
+            recordWorkerIssue(entry, entry.state, app.storeText { it.getString(R.string.write_auth_needed) })
             UploadOutcome.Finished
         } catch (_: IOException) {
             if (attempt < 4) return UploadOutcome.Retry
             val uncertain = entry.state == WriteState.Uncertain
             recordWorkerIssue(entry, if (uncertain) WriteState.Uncertain else WriteState.Failed,
-                if (uncertain) "Der iCloud-Status konnte nicht geprüft werden. Gleiche erneut ab."
-                else "Der Upload konnte nicht gestartet werden. Versuche es erneut.")
+                if (uncertain) app.storeText { it.getString(R.string.write_check_failed) }
+                else app.storeText { it.getString(R.string.write_start_failed) })
             UploadOutcome.Finished
         }
     }
@@ -271,7 +277,7 @@ internal class SafWrites(private val app: GCloudApplication) {
         changed(entry)
         try {
             val file = stage.file(entry.id)
-            if (!file.isFile || file.length() != entry.size) throw DriveConflict("Die lokale Arbeitskopie fehlt oder ist unvollständig.")
+            if (!file.isFile || file.length() != entry.size) throw UserFacingIOException(R.string.write_stage_missing)
             val job = currentCoroutineContext()
             val remote = drive.uploadNew(entry.parent, entry.name, file, entry.mime, beforeCommit = { id ->
                 job.ensureActive()
@@ -284,15 +290,15 @@ internal class SafWrites(private val app: GCloudApplication) {
             val current = journal.get(entry.id)
             val reserved = current?.remote != null
             val state = when {
-                failure is DriveConflict || failure is ProtocolFailure && !reserved -> WriteState.Failed
+                failure is DriveConflict || failure is UserFacingIOException || failure is ProtocolFailure && !reserved -> WriteState.Failed
                 reserved -> WriteState.Uncertain
                 failure is ReauthenticationRequired || failure is WebAccessRequired || failure is CancellationException -> WriteState.Ready
                 failure is IOException && attempt < 4 -> WriteState.Ready
                 else -> WriteState.Failed
             }
             val message = when (state) {
-                WriteState.Uncertain -> "Der Upload wird nicht automatisch wiederholt. Prüfe den Zielordner."
-                WriteState.Failed -> if (failure is DriveConflict || failure is ProtocolFailure) failure.message else "Upload fehlgeschlagen."
+                WriteState.Uncertain -> app.storeText { it.getString(R.string.write_no_replay) }
+                WriteState.Failed -> app.storeText { failure.localizedDetail(it) }
                 else -> null
             }
             journal.transition(entry.id, setOf(WriteState.Uploading), state, detail = message,

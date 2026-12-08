@@ -2,7 +2,6 @@ package com.gcloud
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import com.gcloud.icloud.DriveConflict
 import com.gcloud.icloud.DriveGateway
 import com.gcloud.icloud.DriveItem
 import java.io.ByteArrayOutputStream
@@ -48,23 +47,23 @@ internal suspend fun loadPreview(drive: DriveGateway, item: DriveItem): FilePrev
         PreviewKind.Text -> try {
             FilePreview.Text(Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString())
         } catch (_: CharacterCodingException) {
-            throw DriveConflict("Die Textvorschau unterstützt UTF-8. Du kannst die Datei herunterladen und öffnen.")
+            throw UserFacingIOException(R.string.preview_utf8)
         }
         PreviewKind.Image -> FilePreview.Image(decodePreview(data))
     }
 }
 
-private fun tooLarge(): Nothing = throw DriveConflict("Die Datei ist für eine Vorschau zu groß.")
+private fun tooLarge(): Nothing = throw UserFacingIOException(R.string.preview_too_large)
 
 private fun decodePreview(data: ByteArray): Bitmap {
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(data, 0, data.size, options)
-    if (options.outWidth <= 0 || options.outHeight <= 0) throw DriveConflict("Das Bild konnte nicht geöffnet werden.")
+    if (options.outWidth <= 0 || options.outHeight <= 0) throw UserFacingIOException(R.string.preview_bad_image)
     options.inSampleSize = 1
     while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 2048) {
         options.inSampleSize *= 2
     }
     options.inJustDecodeBounds = false
     return BitmapFactory.decodeByteArray(data, 0, data.size, options)
-        ?: throw DriveConflict("Das Bild konnte nicht geöffnet werden.")
+        ?: throw UserFacingIOException(R.string.preview_bad_image)
 }

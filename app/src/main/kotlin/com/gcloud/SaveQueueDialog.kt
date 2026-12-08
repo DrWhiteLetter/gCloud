@@ -33,7 +33,8 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun SaveQueueDialog(onCopy: (List<Folder>, DriveItem) -> Unit, close: () -> Unit) {
-    val app = LocalContext.current.applicationContext as GCloudApplication
+    val context = LocalContext.current
+    val app = context.applicationContext as GCloudApplication
     val queue = app.safWrites
     val scope = rememberCoroutineScope()
     var discard by remember { mutableStateOf<PendingWrite?>(null) }
@@ -46,7 +47,7 @@ internal fun SaveQueueDialog(onCopy: (List<Folder>, DriveItem) -> Unit, close: (
             } catch (failure: CancellationException) {
                 throw failure
             } catch (_: Exception) {
-                actionError = "Die Aktion ist gerade nicht verfügbar. Prüfe deine iCloud-Anmeldung."
+                actionError = context.getString(R.string.queue_action_unavailable)
             }
         }
     }
@@ -66,19 +67,19 @@ internal fun SaveQueueDialog(onCopy: (List<Folder>, DriveItem) -> Unit, close: (
     }
     AlertDialog(
         onDismissRequest = close,
-        title = { Text("Dateien aus anderen Apps") },
+        title = { Text(stringResource(R.string.save_queue)) },
         text = {
             val current = entries
-            if (current.isNullOrEmpty()) Text(if (current == null) "Laden …" else "Keine Speicheraufträge.")
+            if (current.isNullOrEmpty()) Text(if (current == null) stringResource(R.string.loading) else stringResource(R.string.no_save_jobs))
             else LazyColumn(Modifier.heightIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 actionError?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
                 items(current, key = PendingWrite::id) { entry ->
                     Column(Modifier.padding(vertical = 4.dp)) {
                         Text(entry.name, style = MaterialTheme.typography.titleSmall)
                         Text(if (entry.original != null && entry.state == WriteState.Ready)
-                            "Kopie lokal gesichert · wartet auf Upload" else entry.state.label)
+                            stringResource(R.string.copy_local) else stringResource(entry.state.label))
                         if (entry.original != null && entry.state == WriteState.Done) {
-                            Text(destinations[entry.parent] ?: "Bearbeitete Kopie in iCloud",
+                            Text(destinations[entry.parent] ?: stringResource(R.string.copy_in_cloud),
                                 style = MaterialTheme.typography.bodySmall)
                             TextButton(onClick = {
                                 scope.launch {
@@ -88,24 +89,27 @@ internal fun SaveQueueDialog(onCopy: (List<Folder>, DriveItem) -> Unit, close: (
                                         close()
                                         onCopy(path, item)
                                     } catch (failure: java.io.FileNotFoundException) {
-                                        actionError = failure.message
+                                        actionError = failure.localizedDetail(context)
                                     } catch (failure: java.io.IOException) {
-                                        actionError = failure.feedback("Kopie anzeigen").message
+                                        actionError = failure.feedback(context, context.getString(R.string.show_copy)).message
                                     }
                                 }
                             }) { Text(stringResource(R.string.show_copy)) }
                         }
-                        entry.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        entry.detail?.let { context.readStoredText(it, "") }?.takeIf(String::isNotEmpty)?.let {
+                            Text(it,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
                         Row {
                             if (entry.state in setOf(WriteState.Failed, WriteState.Uncertain) ||
                                 entry.state == WriteState.Ready && entry.detail != null
                             ) {
                                 TextButton(onClick = { runAction { queue.retry(entry.id) } }) {
-                                    Text(if (entry.state == WriteState.Uncertain) "Abgleichen" else "Erneut versuchen")
+                                    Text(if (entry.state == WriteState.Uncertain) stringResource(R.string.reconcile) else stringResource(R.string.try_again))
                                 }
                             }
                             if (entry.state in setOf(WriteState.Interrupted, WriteState.Failed, WriteState.Uncertain)) {
-                                TextButton(onClick = { discard = entry }) { Text("Verwerfen") }
+                                TextButton(onClick = { discard = entry }) { Text(stringResource(R.string.discard_action)) }
                             }
                         }
                     }
@@ -117,12 +121,12 @@ internal fun SaveQueueDialog(onCopy: (List<Folder>, DriveItem) -> Unit, close: (
     discard?.let { entry ->
         AlertDialog(
             onDismissRequest = { discard = null },
-            title = { Text("Lokale Arbeitskopie verwerfen?") },
+            title = { Text(stringResource(R.string.discard_stage_question)) },
             text = {
                 Column {
                     Text(entry.name)
                     if (entry.state == WriteState.Uncertain) {
-                        Text("Die Änderung in iCloud bleibt unbestätigt. Diese Aktion entfernt nur deine lokale Kopie.")
+                        Text(stringResource(R.string.discard_only_local))
                     }
                 }
             },
@@ -130,7 +134,7 @@ internal fun SaveQueueDialog(onCopy: (List<Folder>, DriveItem) -> Unit, close: (
                 TextButton(onClick = {
                     discard = null
                     runAction { queue.discard(entry.id) }
-                }) { Text("Verwerfen") }
+                }) { Text(stringResource(R.string.discard_action)) }
             },
             dismissButton = { TextButton(onClick = { discard = null }) { Text(stringResource(R.string.cancel_action)) } },
         )

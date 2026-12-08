@@ -19,8 +19,10 @@ import android.system.ErrnoException
 import android.system.OsConstants
 import android.os.ProxyFileDescriptorCallback
 import android.webkit.MimeTypeMap
-import com.gcloud.GCloudApplication
 import com.gcloud.R
+import com.gcloud.UserFacingFileNotFound
+import com.gcloud.localizedDetail
+import com.gcloud.GCloudApplication
 import com.gcloud.icloud.ByteRange
 import com.gcloud.icloud.DriveItem
 import com.gcloud.icloud.findItemInParent
@@ -128,7 +130,7 @@ class DriveDocumentsProvider : DocumentsProvider() {
     override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String = request { root ->
         val folder = resolve(root, parentDocumentId)
         if (!folder.isFolder || !folder.manageable || mimeType == Document.MIME_TYPE_DIR) {
-            throw FileNotFoundException("In diesem Ordner kann hier keine Datei angelegt werden.")
+            throw UserFacingFileNotFound(R.string.provider_create_unavailable)
         }
         writes.create(root, folder.id, mimeType, displayName, drive.listFolder(folder.id))
     }
@@ -141,10 +143,10 @@ class DriveDocumentsProvider : DocumentsProvider() {
                 val record = indexed(root, documentId)
                 val parent = access.index.parent(root, record) ?: throw FileNotFoundException("Zielordner fehlt.")
                 val folder = resolve(root, parent.id)
-                if (!folder.isFolder || !folder.manageable) throw FileNotFoundException("Dieser Ordner ist schreibgeschützt.")
+                if (!folder.isFolder || !folder.manageable) throw UserFacingFileNotFound(R.string.provider_read_only)
                 val local = writes.lookup(root, documentId)?.takeUnless { it.state == WriteState.Done }
                 val item = if (local == null) resolveFile(root, documentId, "*/*") else null
-                if (item?.manageable == false) throw FileNotFoundException("Diese Datei ist schreibgeschützt.")
+                if (item?.manageable == false) throw UserFacingFileNotFound(R.string.provider_file_read_only)
                 writes.open(root, folder.id, documentId, item, local?.mime ?: requireNotNull(item).mimeType(), mode) {
                     resolve(root, documentId)
                 }.also {
@@ -166,7 +168,7 @@ class DriveDocumentsProvider : DocumentsProvider() {
         }
         val (root, item) = request(signal) { root ->
             val stage = writes.lookup(root, documentId)
-            if (stage != null && stage.state != WriteState.Done) throw FileNotFoundException("Die Datei wird noch lokal gespeichert.")
+            if (stage != null && stage.state != WriteState.Done) throw UserFacingFileNotFound(R.string.provider_still_saving)
             root to resolveFile(root, documentId, "*/*")
         }
         signal?.throwIfCanceled()
@@ -207,7 +209,7 @@ class DriveDocumentsProvider : DocumentsProvider() {
             return request(signal, timeout = TRANSFER_TIMEOUT_MS) { root ->
                 val local = writes.lookup(root, document)?.takeUnless { it.state == WriteState.Done }
                 if (local != null) {
-                    if (!ClipDescription.compareMimeTypes(local.mime, mimeFilter)) throw FileNotFoundException("Unpassender Dateityp.")
+                    if (!ClipDescription.compareMimeTypes(local.mime, mimeFilter)) throw UserFacingFileNotFound(R.string.provider_type_mismatch)
                     val staged = writes.stagedFile(local)?.let { file ->
                         try {
                             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -221,7 +223,7 @@ class DriveDocumentsProvider : DocumentsProvider() {
                         return@request staged
                     }
                     if (writes.lookup(root, document)?.state != WriteState.Done) {
-                        throw FileNotFoundException("Die Arbeitskopie ist noch nicht verfügbar.")
+                        throw UserFacingFileNotFound(R.string.provider_copy_unavailable)
                     }
                 }
                 val item = resolveFile(root, document, mimeFilter)
@@ -282,7 +284,7 @@ class DriveDocumentsProvider : DocumentsProvider() {
         val document = indexed(root, id)
         if (document.remote == ROOT_ID) return DriveItem(ROOT_ID, rootTitle, 0, true)
         return drive.findItemInParent(document.remote, document.parent)
-            ?: throw FileNotFoundException("Das Dokument ist nicht mehr verfügbar.")
+            ?: throw UserFacingFileNotFound(R.string.provider_document_missing)
     }
 
     private fun indexed(root: String, id: String): IndexedDocument {
@@ -296,7 +298,7 @@ class DriveDocumentsProvider : DocumentsProvider() {
     private suspend fun resolveFile(root: String, id: String, mime: String): DriveItem {
         val item = resolve(root, id)
         if (item.isFolder || !ClipDescription.compareMimeTypes(item.mimeType(), mime)) {
-            throw FileNotFoundException("Dieses Dokument kann so nicht geöffnet werden.")
+            throw UserFacingFileNotFound(R.string.provider_invalid_open_mode)
         }
         return item
     }
@@ -307,7 +309,7 @@ class DriveDocumentsProvider : DocumentsProvider() {
         } catch (failure: TimeoutCancellationException) {
             throw FileNotFoundException(publicMessage(failure))
         } catch (failure: CancellationException) {
-            throw FileNotFoundException("Die gCloud-Sitzung wurde beendet.")
+            throw FileNotFoundException(requireNotNull(context).getString(R.string.write_session_ended))
         } catch (failure: OperationCanceledException) {
             throw failure
         } catch (failure: IOException) {
@@ -317,12 +319,11 @@ class DriveDocumentsProvider : DocumentsProvider() {
         }
 
     private fun publicMessage(failure: Exception): String = when (failure) {
-        is ReauthenticationRequired -> "Bitte in gCloud erneut anmelden."
-        is WebAccessRequired -> "Bitte den iCloud-Webzugriff in gCloud prüfen."
-        is TimeoutCancellationException -> "iCloud hat zu lange nicht geantwortet."
-        is NoStageSpace -> failure.message.orEmpty()
-        is FileNotFoundException -> failure.message ?: "Das Dokument ist nicht verfügbar."
-        else -> "gCloud konnte den Dateizugriff nicht abschließen."
+        is ReauthenticationRequired -> requireNotNull(context).getString(R.string.provider_sign_in)
+        is WebAccessRequired -> requireNotNull(context).getString(R.string.provider_check_access)
+        is TimeoutCancellationException -> requireNotNull(context).getString(R.string.provider_timeout)
+        is IOException -> failure.localizedDetail(requireNotNull(context))
+        else -> requireNotNull(context).getString(R.string.provider_failed)
     }
 
     private val rootTitle get() = if (com.gcloud.BuildConfig.DEBUG) "gCloud Demo Drive" else "gCloud iCloud Drive"
